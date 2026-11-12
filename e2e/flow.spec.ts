@@ -134,6 +134,20 @@ test('QR → cocina → caja → mesa libre → estadísticas', async ({ request
     ),
   ).toBeTruthy();
   expect(stats.salesByDay.length).toBeGreaterThan(0);
+
+  /* Perfil por trabajador: cocina inicia/termina y el dueño cobra. */
+  expect(Array.isArray(stats.workers)).toBeTruthy();
+  const kitchenWorker = stats.workers.find(
+    (worker: { name: string }) => worker.name === 'E2E Cocinero',
+  );
+  expect(kitchenWorker?.startedOrders).toBeGreaterThanOrEqual(1);
+  expect(kitchenWorker?.finishedOrders).toBeGreaterThanOrEqual(1);
+  expect(kitchenWorker?.createdOrders).toBe(0);
+  const ownerWorker = stats.workers.find(
+    (worker: { name: string }) => worker.name === 'E2E Dueño',
+  );
+  expect(ownerWorker?.paidOrders).toBeGreaterThanOrEqual(1);
+  expect(ownerWorker?.collected).toBeGreaterThanOrEqual(seed.menuItemPrice * 2);
 });
 
 test('cancelar deja motivo y actor (soft-delete)', async ({ request }) => {

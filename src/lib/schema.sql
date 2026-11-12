@@ -177,6 +177,8 @@ CREATE TABLE IF NOT EXISTS orders (
   processing_at TIMESTAMP WITH TIME ZONE,
   finished_at TIMESTAMP WITH TIME ZONE,
   paid_at TIMESTAMP WITH TIME ZONE,
+  created_by TEXT,
+  created_by_name TEXT,
   started_by TEXT,
   started_by_name TEXT,
   finished_by TEXT,
@@ -209,6 +211,8 @@ CREATE INDEX IF NOT EXISTS idx_orders_cash_session ON orders(cash_session_id);
 -- Compatibilidad con bases anteriores: columnas agregadas después del esquema
 -- original de orders. En una base nueva ya existen por el CREATE de arriba.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by TEXT;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_name TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by_name TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS finished_by TEXT;

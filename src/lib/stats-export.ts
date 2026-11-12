@@ -4,6 +4,7 @@
    Los montos van como número (no texto) para poder sumarlos en Excel. */
 
 import { PAYMENT_METHOD_LABELS } from '@/lib/payments';
+import { workerRoleLabel } from '@/lib/stats-format';
 import type { PaymentMethod } from '@/types/order';
 
 export interface StatsExportInput {
@@ -25,6 +26,19 @@ export interface StatsExportInput {
   paymentMethods: { method: PaymentMethod; orders: number; total: number }[];
   cancellations: { reason: string; orders: number; amount: number }[];
   tables: { zone: string; table: number; orders: number; revenue: number; avgSeconds: number | null }[];
+  workers?: {
+    name: string;
+    role: string;
+    createdOrders: number;
+    startedOrders: number;
+    finishedOrders: number;
+    paidOrders: number;
+    canceledOrders: number;
+    collected: number;
+    canceledAmount: number;
+    averageTicket: number;
+    avgPrepSeconds: number | null;
+  }[];
 }
 
 type Sheet = (string | number | null)[][];
@@ -160,6 +174,41 @@ export async function downloadStatsXlsx(input: StatsExportInput, filename: strin
     ),
     [2],
   );
+
+  if (input.workers && input.workers.length > 0) {
+    add(
+      'Personal',
+      sheetFrom(
+        [
+          'Trabajador',
+          'Rol',
+          'Pedidos tomados',
+          'Iniciados en cocina',
+          'Terminados',
+          'Cobros',
+          'Cobrado',
+          'Ticket promedio',
+          'Tiempo prom. cocina (s)',
+          'Cancelados',
+          'Monto cancelado',
+        ],
+        input.workers.map((worker) => [
+          worker.name,
+          workerRoleLabel(worker.role),
+          worker.createdOrders,
+          worker.startedOrders,
+          worker.finishedOrders,
+          worker.paidOrders,
+          money(worker.collected),
+          money(worker.averageTicket),
+          worker.avgPrepSeconds == null ? null : Math.round(worker.avgPrepSeconds),
+          worker.canceledOrders,
+          money(worker.canceledAmount),
+        ]),
+      ),
+      [6, 7, 10],
+    );
+  }
 
 
   add(

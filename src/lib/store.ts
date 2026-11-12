@@ -14,6 +14,8 @@ type OrderRow = {
   processing_at: string | null;
   finished_at: string | null;
   paid_at: string | null;
+  created_by: string | null;
+  created_by_name: string | null;
   started_by: string | null;
   started_by_name: string | null;
   finished_by: string | null;
@@ -55,6 +57,8 @@ function mapRowToOrder(row: OrderRow): Order {
     processingAt: row.processing_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
     paidAt: row.paid_at ?? undefined,
+    createdBy: row.created_by ?? undefined,
+    createdByName: row.created_by_name ?? undefined,
     startedBy: row.started_by ?? undefined,
     startedByName: row.started_by_name ?? undefined,
     finishedBy: row.finished_by ?? undefined,
@@ -89,6 +93,8 @@ class OrderStore {
       this.orderSchemaReady = (async () => {
         const sql = getSql();
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by TEXT`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_name TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by_name TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS finished_by TEXT`;
@@ -165,6 +171,8 @@ class OrderStore {
       source: input.source,
       notes: input.notes,
       zone: input.zone,
+      createdBy: input.createdBy,
+      createdByName: input.createdByName,
     };
 
     // Reintento ante colisión improbable de id aleatorio (unique violation 23505).
@@ -175,13 +183,14 @@ class OrderStore {
           INSERT INTO orders (
             id, user_id, customer_name, table_number, table_id, display_number,
             client_order_id, items, total, status, created_at, updated_at,
-            source, notes, zone
+            source, notes, zone, created_by, created_by_name
           ) VALUES (
             ${order.id}, ${order.userId}, ${order.customerName},
             ${order.tableNumber ?? null}, ${order.tableId ?? null}, ${order.displayNumber},
             ${order.clientOrderId ?? null}, ${JSON.stringify(order.items)}, ${order.total},
             ${order.status}, ${order.createdAt}, ${order.updatedAt},
-            ${order.source ?? null}, ${order.notes ?? null}, ${order.zone ?? null}
+            ${order.source ?? null}, ${order.notes ?? null}, ${order.zone ?? null},
+            ${order.createdBy ?? null}, ${order.createdByName ?? null}
           )
         `;
         return order;

@@ -81,6 +81,21 @@ export interface ProductPrepRow {
   avgSeconds: number;
 }
 
+export interface WorkerActivityRow {
+  id: string;
+  name: string | null;
+  createdOrders: number;
+  startedOrders: number;
+  finishedOrders: number;
+  paidOrders: number;
+  canceledOrders: number;
+  collected: number;
+  canceledAmount: number;
+  averageTicket: number;
+  avgPrepSeconds: number | null;
+  lastActivityAt: string | null;
+}
+
 const numeric = (value: unknown): number => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -513,6 +528,110 @@ class StatsStore {
       orders: numeric(row.orders),
       avgSeconds: numeric(row.avg_seconds),
     }));
+  }
+
+  /*
+   * Actividad por trabajador. Cada acción se cuenta en el período en que
+   * ocurrió: pedidos tomados (created_at), iniciados (processing_at),
+   * terminados (finished_at), cobrados (paid_at) y cancelados (canceled_at).
+   * Solo se atribuyen acciones que tienen usuario registrado.
+   */
+  async getWorkerActivity(
+    userId: string,
+    from: string,
+    to: string,
+  ): Promise<WorkerActivityRow[]> {
+    const sql = getSql();
+    await this.ready();
+
+    const rows = await sql`
+      WITH events AS (
+        SELECT created_by AS worker_id, created_by_name AS worker_name,
+               'created'::text AS kind, total,
+               NULL::numeric AS prep_seconds, created_at AS happened_at
+        FROM orders
+        WHERE user_id = ${userId}
+          AND created_by IS NOT NULL
+          AND created_at >= ${from} AND created_at < ${to}
+        UNION ALL
+        SELECT started_by, started_by_name, 'started', total,
+               NULL, processing_at
+        FROM orders
+        WHERE user_id = ${userId}
+          AND started_by IS NOT NULL
+          AND processing_at >= ${from} AND processing_at < ${to}
+        UNION ALL
+        SELECT finished_by, finished_by_name, 'finished', total,
+               EXTRACT(epoch FROM (finished_at - processing_at)), finished_at
+        FROM orders
+        WHERE user_id = ${userId}
+          AND finished_by IS NOT NULL
+          AND finished_at >= ${from} AND finished_at < ${to}
+        UNION ALL
+        SELECT paid_by, paid_by_name, 'paid', total,
+               NULL, paid_at
+        FROM orders
+        WHERE user_id = ${userId}
+          AND paid_by IS NOT NULL
+          AND paid_at >= ${from} AND paid_at < ${to}
+        UNION ALL
+        SELECT canceled_by, canceled_by_name, 'canceled', total,
+               NULL, canceled_at
+        FROM orders
+        WHERE user_id = ${userId}
+          AND canceled_by IS NOT NULL
+          AND canceled_at >= ${from} AND canceled_at < ${to}
+      )
+      SELECT
+        worker_id,
+        max(worker_name) AS worker_name,
+        count(*) FILTER (WHERE kind = 'created')::int AS created_orders,
+        count(*) FILTER (WHERE kind = 'started')::int AS started_orders,
+        count(*) FILTER (WHERE kind = 'finished')::int AS finished_orders,
+        count(*) FILTER (WHERE kind = 'paid')::int AS paid_orders,
+        count(*) FILTER (WHERE kind = 'canceled')::int AS canceled_orders,
+        COALESCE(sum(total) FILTER (WHERE kind = 'paid'), 0) AS collected,
+        COALESCE(sum(total) FILTER (WHERE kind = 'canceled'), 0) AS canceled_amount,
+        avg(prep_seconds) FILTER (WHERE kind = 'finished') AS avg_prep_seconds,
+        max(happened_at) AS last_activity_at
+      FROM events
+      GROUP BY worker_id
+      ORDER BY collected DESC, finished_orders DESC, created_orders DESC
+    `;
+
+    return (rows as {
+      worker_id: string;
+      worker_name: string | null;
+      created_orders: string | number;
+      started_orders: string | number;
+      finished_orders: string | number;
+      paid_orders: string | number;
+      canceled_orders: string | number;
+      collected: string | number;
+      canceled_amount: string | number;
+      avg_prep_seconds: string | number | null;
+      last_activity_at: string | null;
+    }[]).map((row) => {
+      const paidOrders = numeric(row.paid_orders);
+      const collected = numeric(row.collected);
+      return {
+        id: row.worker_id,
+        name: row.worker_name,
+        createdOrders: numeric(row.created_orders),
+        startedOrders: numeric(row.started_orders),
+        finishedOrders: numeric(row.finished_orders),
+        paidOrders,
+        canceledOrders: numeric(row.canceled_orders),
+        collected,
+        canceledAmount: numeric(row.canceled_amount),
+        averageTicket: paidOrders > 0 ? collected / paidOrders : 0,
+        avgPrepSeconds:
+          row.avg_prep_seconds === null ? null : numeric(row.avg_prep_seconds),
+        lastActivityAt: row.last_activity_at
+          ? new Date(row.last_activity_at).toISOString()
+          : null,
+      };
+    });
   }
 }
 

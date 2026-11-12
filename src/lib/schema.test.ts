@@ -78,6 +78,7 @@ describe('schema.sql', () => {
           'total',
           'status',
           'paid_at',
+          'created_by',
           'started_by',
           'finished_by',
           'zone',

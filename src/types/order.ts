@@ -34,6 +34,8 @@ export interface Order {
   processingAt?: string;
   finishedAt?: string;
   paidAt?: string;
+  createdBy?: string;
+  createdByName?: string;
   startedBy?: string;
   startedByName?: string;
   finishedBy?: string;
@@ -58,4 +60,6 @@ export interface CreateOrderInput {
   source?: string;
   notes?: string;
   zone?: string;
+  createdBy?: string;
+  createdByName?: string;
 }

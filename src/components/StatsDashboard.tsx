@@ -5,6 +5,7 @@ import {
   Banknote,
   BarChart3,
   CalendarDays,
+  ChevronDown,
   Clock,
   Download,
   Layers,
@@ -15,6 +16,7 @@ import {
   Timer,
   TrendingDown,
   TrendingUp,
+  Users,
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
@@ -25,7 +27,9 @@ import {
   percentChange,
   rangeForPreset,
   toCsv,
+  workerRoleLabel,
   type RangePreset,
+  type WorkerRole,
 } from '@/lib/stats-format';
 import { PAYMENT_METHOD_LABELS } from '@/lib/payments';
 import { downloadStatsXlsx } from '@/lib/stats-export';
@@ -48,6 +52,22 @@ interface StatsProduct {
   categoryName: string;
   units: number;
   revenue: number;
+}
+
+interface WorkerStats {
+  id: string;
+  name: string;
+  role: WorkerRole;
+  createdOrders: number;
+  startedOrders: number;
+  finishedOrders: number;
+  paidOrders: number;
+  canceledOrders: number;
+  collected: number;
+  canceledAmount: number;
+  averageTicket: number;
+  avgPrepSeconds: number | null;
+  lastActivityAt: string | null;
 }
 
 interface StatsPayload {
@@ -93,6 +113,7 @@ interface StatsPayload {
     fullCycle: StageStats;
   };
   slowestProducts: { key: string; name: string; orders: number; avgSeconds: number }[];
+  workers: WorkerStats[];
 }
 
 /* ---------- Helpers de UI ---------- */
@@ -110,6 +131,7 @@ const TABS: { id: StatsTab; label: string }[] = [
   { id: 'productos', label: 'Productos' },
   { id: 'tiempos', label: 'Tiempos' },
   { id: 'salones', label: 'Salones' },
+  { id: 'personal', label: 'Personal' },
 ];
 
 const CHANNEL_LABELS: Record<string, string> = {
@@ -118,7 +140,161 @@ const CHANNEL_LABELS: Record<string, string> = {
   api: 'Otro',
 };
 
-type StatsTab = 'resumen' | 'productos' | 'tiempos' | 'salones';
+const WORKER_AVATAR_CLASSES: Record<WorkerRole, string> = {
+  admin: 'bg-violet-100 text-violet-700',
+  staff: 'bg-teal-100 text-teal-700',
+  kitchen: 'bg-amber-100 text-amber-700',
+  deleted: 'bg-slate-100 text-slate-500',
+};
+
+function workerInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '?';
+  return parts
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join('');
+}
+
+function formatLastActivity(value: string | null): string {
+  if (!value) return 'Sin actividad en el período';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Sin actividad en el período';
+  return `Última actividad: ${date.toLocaleString('es-AR', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  })}`;
+}
+
+/* El perfil se adapta al rol: un cocinero no cobra ni toma pedidos, así que
+   mostramos solo sus métricas de preparación. */
+function buildWorkerMetrics(
+  worker: WorkerStats,
+  money: (value: number) => string,
+): {
+  key: string;
+  label: string;
+  value: string;
+  hint: string;
+  icon: typeof BarChart3;
+  iconClass: string;
+}[] {
+  const isKitchen = worker.role === 'kitchen';
+  const hasKitchenActivity = worker.startedOrders > 0 || worker.finishedOrders > 0;
+
+  const collected = {
+    key: 'collected',
+    label: 'Cobrado',
+    value: money(worker.collected),
+    hint: 'Total de sus cobros',
+    icon: Wallet,
+    iconClass: 'bg-emerald-50 text-emerald-600',
+  };
+  const paid = {
+    key: 'paid',
+    label: 'Cobros',
+    value: String(worker.paidOrders),
+    hint: 'Cuentas cobradas',
+    icon: Banknote,
+    iconClass: 'bg-emerald-50 text-emerald-600',
+  };
+  const ticket = {
+    key: 'ticket',
+    label: 'Ticket promedio',
+    value: money(worker.averageTicket),
+    hint: 'Por cobro',
+    icon: Timer,
+    iconClass: 'bg-indigo-50 text-indigo-600',
+  };
+  const created = {
+    key: 'created',
+    label: 'Pedidos tomados',
+    value: String(worker.createdOrders),
+    hint: 'Creados por el personal',
+    icon: Receipt,
+    iconClass: 'bg-violet-50 text-violet-600',
+  };
+  const started = {
+    key: 'started',
+    label: 'Iniciados en cocina',
+    value: String(worker.startedOrders),
+    hint: 'Pasados a preparación',
+    icon: Users,
+    iconClass: 'bg-amber-50 text-amber-600',
+  };
+  const finished = {
+    key: 'finished',
+    label: 'Terminados',
+    value: String(worker.finishedOrders),
+    hint: 'Marcados como listos',
+    icon: UtensilsCrossed,
+    iconClass: 'bg-teal-50 text-teal-600',
+  };
+  const prep = {
+    key: 'prep',
+    label: 'Tiempo prom. cocina',
+    value: formatDuration(worker.avgPrepSeconds),
+    hint: 'Preparación a terminado',
+    icon: Clock,
+    iconClass: 'bg-sky-50 text-sky-600',
+  };
+  const canceled = {
+    key: 'canceled',
+    label: 'Cancelados',
+    value: `${worker.canceledOrders} (${money(worker.canceledAmount)})`,
+    hint: 'Pedidos y monto',
+    icon: PackageX,
+    iconClass: 'bg-rose-50 text-rose-600',
+  };
+
+  if (isKitchen) {
+    return [finished, started, prep, canceled];
+  }
+
+  const metrics = [collected, paid, ticket, created];
+  if (hasKitchenActivity) {
+    metrics.push(started, finished, prep);
+  }
+  metrics.push(canceled);
+  return metrics;
+}
+
+function WorkerRowLabel({
+  worker,
+  selected,
+  onSelect,
+}: {
+  worker: WorkerStats;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className="flex items-center gap-2 text-left"
+    >
+      <span
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${WORKER_AVATAR_CLASSES[worker.role]}`}
+      >
+        {workerInitials(worker.name)}
+      </span>
+      <span className="min-w-0">
+        <span className="block truncate font-semibold text-slate-800 hover:text-violet-700">
+          {worker.name}
+        </span>
+        <span className="block text-[11px] text-slate-400">
+          {workerRoleLabel(worker.role)}
+        </span>
+      </span>
+    </button>
+  );
+}
+
+type StatsTab = 'resumen' | 'productos' | 'tiempos' | 'salones' | 'personal';
 type ProductSort = 'units' | 'revenue';
 
 function toLocalDateInput(date: Date): string {
@@ -200,6 +376,34 @@ function KpiCard({
   );
 }
 
+/* Tarjeta compacta para el perfil de un trabajador. */
+function StatBox({
+  label,
+  value,
+  hint,
+  icon: Icon,
+  iconClass = 'bg-slate-100 text-slate-500',
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  icon: typeof BarChart3;
+  iconClass?: string;
+}) {
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+      <div className="flex items-center gap-2">
+        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconClass}`}>
+          <Icon className="h-3.5 w-3.5" />
+        </span>
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
+      </div>
+      <p className="mt-2 text-lg font-bold text-slate-800 break-words tabular-nums">{value}</p>
+      {hint && <p className="mt-0.5 text-[11px] text-slate-400">{hint}</p>}
+    </div>
+  );
+}
+
 /* Gráfico de barras en CSS puro (labels cada N columnas para no saturar).
    Muestra el valor exacto sobre cada barra etiquetada: nada se simplifica. */
 function BarChart({
@@ -271,6 +475,7 @@ export function StatsDashboard() {
   const [customTo, setCustomTo] = useState('');
   const [tab, setTab] = useState<StatsTab>('resumen');
   const [productSort, setProductSort] = useState<ProductSort>('units');
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null);
   const [data, setData] = useState<StatsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -332,6 +537,39 @@ export function StatsDashboard() {
   const sortedProducts = useMemo(
     () => [...(data?.products ?? [])].sort((a, b) => b[productSort] - a[productSort]),
     [data, productSort],
+  );
+  const selectedWorker = useMemo(() => {
+    if (!data) return null;
+    const chosen = selectedWorkerId
+      ? data.workers.find((worker) => worker.id === selectedWorkerId)
+      : undefined;
+    if (chosen) return chosen;
+    const active = data.workers.find(
+      (worker) =>
+        worker.createdOrders +
+          worker.startedOrders +
+          worker.finishedOrders +
+          worker.paidOrders +
+          worker.canceledOrders >
+        0,
+    );
+    return active ?? data.workers[0] ?? null;
+  }, [data, selectedWorkerId]);
+  const hasSelectedActivity = selectedWorker
+    ? selectedWorker.createdOrders +
+        selectedWorker.startedOrders +
+        selectedWorker.finishedOrders +
+        selectedWorker.paidOrders +
+        selectedWorker.canceledOrders >
+      0
+    : false;
+  const floorWorkers = useMemo(
+    () => data?.workers.filter((worker) => worker.role !== 'kitchen') ?? [],
+    [data],
+  );
+  const kitchenWorkers = useMemo(
+    () => data?.workers.filter((worker) => worker.role === 'kitchen') ?? [],
+    [data],
   );
   const maxProductValue = useMemo(
     () =>
@@ -1152,6 +1390,326 @@ export function StatsDashboard() {
                     <p className="text-sm text-slate-400 py-4 text-center">Sin pedidos con mesa en este período</p>
                   )}
                 </Card>
+              </>
+            )}
+
+            {/* ================= PERSONAL ================= */}
+            {tab === 'personal' && (
+              <>
+                <Card
+                  title="Equipo"
+                  icon={Users}
+                  action={
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCsv(`personal-${fileRange}.csv`, [
+                          [
+                            'Trabajador',
+                            'Rol',
+                            'Pedidos tomados',
+                            'Iniciados en cocina',
+                            'Terminados',
+                            'Cobros',
+                            'Cobrado',
+                            'Ticket promedio',
+                            'Tiempo prom. cocina',
+                            'Cancelados',
+                            'Monto cancelado',
+                          ],
+                          ...(data?.workers ?? []).map((worker) => [
+                            worker.name,
+                            workerRoleLabel(worker.role),
+                            worker.createdOrders,
+                            worker.startedOrders,
+                            worker.finishedOrders,
+                            worker.paidOrders,
+                            csvNumber(worker.collected),
+                            csvNumber(worker.averageTicket),
+                            worker.avgPrepSeconds == null
+                              ? '—'
+                              : formatDuration(worker.avgPrepSeconds),
+                            worker.canceledOrders,
+                            csvNumber(worker.canceledAmount),
+                          ]),
+                        ])
+                      }
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      CSV
+                    </button>
+                  }
+                >
+                  <p className="mb-3 text-xs text-slate-400">
+                    Elegí un trabajador para ver su perfil del período.
+                  </p>
+                  {data && data.workers.length > 0 ? (
+                    <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+                      {data.workers.map((worker) => {
+                        const selected = selectedWorker?.id === worker.id;
+                        return (
+                          <button
+                            key={worker.id}
+                            type="button"
+                            onClick={() => setSelectedWorkerId(worker.id)}
+                            aria-pressed={selected}
+                            className={`flex flex-col rounded-xl border p-3 text-left transition-all duration-150 ${
+                              selected
+                                ? 'border-violet-300 bg-violet-50/60 ring-2 ring-violet-500/15'
+                                : 'border-slate-200 bg-white hover:border-violet-200 hover:bg-slate-50/60'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold ${WORKER_AVATAR_CLASSES[worker.role]}`}
+                              >
+                                {workerInitials(worker.name)}
+                              </span>
+                              <div className="min-w-0">
+                                <p
+                                  className="truncate text-sm font-semibold text-slate-800"
+                                  title={worker.name}
+                                >
+                                  {worker.name}
+                                </p>
+                                <p className="truncate text-[11px] text-slate-400">
+                                  {workerRoleLabel(worker.role)}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="mt-3 flex items-end justify-between gap-2">
+                              {worker.role === 'kitchen' ? (
+                                worker.startedOrders + worker.finishedOrders > 0 ? (
+                                  <>
+                                    <p className="text-sm font-bold text-teal-600 tabular-nums">
+                                      {worker.finishedOrders} terminados
+                                    </p>
+                                    <p className="shrink-0 text-[11px] text-slate-400">
+                                      {formatDuration(worker.avgPrepSeconds)} prom.
+                                    </p>
+                                  </>
+                                ) : (
+                                  <p className="text-sm font-semibold text-slate-400">
+                                    Sin actividad
+                                  </p>
+                                )
+                              ) : worker.paidOrders > 0 ? (
+                                <>
+                                  <p className="text-sm font-bold text-emerald-600 tabular-nums">
+                                    {money(worker.collected)}
+                                  </p>
+                                  <p className="shrink-0 text-[11px] text-slate-400">
+                                    {worker.paidOrders} cobros
+                                  </p>
+                                </>
+                              ) : (
+                                <>
+                                  <p className="text-sm font-bold text-violet-600 tabular-nums">
+                                    {worker.createdOrders > 0
+                                      ? `${worker.createdOrders} tomados`
+                                      : 'Sin actividad'}
+                                  </p>
+                                  <p className="shrink-0 text-[11px] text-slate-400">
+                                    {worker.createdOrders > 0 ? 'sin cobros aún' : 'en el período'}
+                                  </p>
+                                </>
+                              )}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="py-4 text-center text-sm text-slate-400">
+                      Sin personal cargado
+                    </p>
+                  )}
+                </Card>
+
+                {selectedWorker && (
+                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                    <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4 sm:p-5">
+                      <span
+                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold ${WORKER_AVATAR_CLASSES[selectedWorker.role]}`}
+                      >
+                        {workerInitials(selectedWorker.name)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="truncate text-base font-bold text-slate-800">
+                            Perfil de {selectedWorker.name}
+                          </h3>
+                          <span className="inline-flex rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
+                            {workerRoleLabel(selectedWorker.role)}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                          {formatLastActivity(selectedWorker.lastActivityAt)}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3 p-4 sm:p-5 lg:grid-cols-4">
+                      {buildWorkerMetrics(selectedWorker, money).map((metric) => (
+                        <StatBox
+                          key={metric.key}
+                          icon={metric.icon}
+                          iconClass={metric.iconClass}
+                          label={metric.label}
+                          value={metric.value}
+                          hint={metric.hint}
+                        />
+                      ))}
+                    </div>
+                    {!hasSelectedActivity && (
+                      <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-400 sm:px-5">
+                        {selectedWorker.role === 'kitchen'
+                          ? 'Sin acciones de cocina atribuidas en este período. Probá con otro rango o esperá a que cocina empiece pedidos.'
+                          : 'Sin acciones atribuidas en este período. Probá con otro rango o esperá a que se registren pedidos nuevos.'}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <details className="group rounded-2xl border border-slate-200 bg-white">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden sm:p-5">
+                    <div className="flex items-center gap-2">
+                      <Users className="h-4 w-4 text-slate-400" />
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-800">Comparación del equipo</h3>
+                        <p className="text-xs text-slate-400">
+                          Compará el rendimiento dentro de cada rol.
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="grid gap-4 border-t border-slate-100 p-4 sm:p-5 lg:grid-cols-2">
+                    {floorWorkers.length > 0 && (
+                      <div className="min-w-0 rounded-xl border border-slate-200">
+                        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2.5">
+                          <Receipt className="h-3.5 w-3.5 text-slate-400" />
+                          <h4 className="text-xs font-bold text-slate-700">Salón y caja</h4>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[560px] text-sm">
+                            <thead>
+                              <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                                <th className="px-3 pb-2 pt-3 font-semibold">Trabajador</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Tomados</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Cobros</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Cobrado</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Ticket prom.</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Cancelados</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {floorWorkers.map((worker) => {
+                                const selected = selectedWorker?.id === worker.id;
+                                return (
+                                  <tr
+                                    key={worker.id}
+                                    className={`border-b border-slate-50 last:border-0 ${
+                                      selected ? 'bg-violet-50/60' : ''
+                                    }`}
+                                  >
+                                    <td className="px-3 py-2.5">
+                                      <WorkerRowLabel
+                                        worker={worker}
+                                        selected={selected}
+                                        onSelect={() => setSelectedWorkerId(worker.id)}
+                                      />
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                      {worker.createdOrders}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                      {worker.paidOrders}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right font-semibold text-emerald-600 tabular-nums">
+                                      {money(worker.collected)}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                      {money(worker.averageTicket)}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-rose-500 tabular-nums">
+                                      {worker.canceledOrders > 0
+                                        ? `${worker.canceledOrders} (${money(worker.canceledAmount)})`
+                                        : '0'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {kitchenWorkers.length > 0 && (
+                      <div className="min-w-0 rounded-xl border border-slate-200">
+                        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2.5">
+                          <UtensilsCrossed className="h-3.5 w-3.5 text-slate-400" />
+                          <h4 className="text-xs font-bold text-slate-700">Cocina</h4>
+                        </div>
+                        <div className="overflow-x-auto">
+                          <table className="w-full min-w-[480px] text-sm">
+                            <thead>
+                              <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                                <th className="px-3 pb-2 pt-3 font-semibold">Trabajador</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Iniciados</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Terminados</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">T. cocina prom.</th>
+                                <th className="pb-2 pr-3 pt-3 font-semibold text-right">Cancelados</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {kitchenWorkers.map((worker) => {
+                                const selected = selectedWorker?.id === worker.id;
+                                return (
+                                  <tr
+                                    key={worker.id}
+                                    className={`border-b border-slate-50 last:border-0 ${
+                                      selected ? 'bg-violet-50/60' : ''
+                                    }`}
+                                  >
+                                    <td className="px-3 py-2.5">
+                                      <WorkerRowLabel
+                                        worker={worker}
+                                        selected={selected}
+                                        onSelect={() => setSelectedWorkerId(worker.id)}
+                                      />
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                      {worker.startedOrders}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                      {worker.finishedOrders}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-slate-500 tabular-nums">
+                                      {formatDuration(worker.avgPrepSeconds)}
+                                    </td>
+                                    <td className="py-2.5 pr-3 text-right text-rose-500 tabular-nums">
+                                      {worker.canceledOrders > 0
+                                        ? `${worker.canceledOrders} (${money(worker.canceledAmount)})`
+                                        : '0'}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </details>
+
+                <p className="text-xs text-slate-400">
+                  Solo se atribuyen las acciones hechas con un usuario registrado. Los pedidos
+                  del menú QR no se asignan a personal y el conteo de &quot;tomados&quot; empieza a
+                  registrarse con esta versión.
+                </p>
               </>
             )}
           </div>

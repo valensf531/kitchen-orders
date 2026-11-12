@@ -16,6 +16,7 @@ _Actualizado: 2026-11-11_
 - [x] Categoría "Bebidas" marcada como bebidas + checkbox verificado con pedido nuevo
 - [x] Botón "cambiar rol" en Personal (vendedor ↔ cocina)
 - [x] Reset de contraseña de un miembro del personal desde Configuración
+- [x] **Estadísticas por trabajador:** perfil por rol (salón/caja y cocina), visible solo para el administrador
 - [x] **Driver de base único:** `pg` (TCP) para Dokploy/Postgres propio y Neon
 - [x] `/api/health` + `HEALTHCHECK` de Docker/compose + logs JSON + webhook de errores
 - [x] Migración, `create-owner`, backup y restore probados en CI con Postgres limpio
@@ -76,7 +77,7 @@ _Actualizado: 2026-11-11_
 4. **Pagos avanzados** — split, propina/descuento, pago online y conciliación.
 5. **Modo kiosco con PIN** — PIN de 4 dígitos por personal para tablets compartidas, sin email+contraseña.
 6. **Gestión de reservas** — calendario, turnos, no-shows, estado `reservada`. Producto aparte: 2–3 semanas.
-7. **Estadísticas de trabajadores** — perfil por trabajador visible solo para el administrador.
+7. ~~**Estadísticas de trabajadores** — perfil por trabajador visible solo para el administrador.~~ Completado.
 8. **Mejorar módulo Configuración** — UI/UX, orden y separación de opciones nuevas.
 9. **Salón avanzado** — unir/transferir mesas y dividir cuentas desde el salón.
 10. **Menú avanzado** — variantes/modificadores (tamaño, punto de cocción, extras), stock por cantidad y disponibilidad por horario.

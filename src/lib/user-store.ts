@@ -37,6 +37,29 @@ export async function listStaff(ownerId: string): Promise<StaffUser[]> {
   }));
 }
 
+export interface RestaurantWorker {
+  id: string;
+  name: string;
+  role: 'admin' | 'staff' | 'kitchen';
+}
+
+/* Dueño + personal vinculado: quiénes pueden operar este restaurante.
+   Se usa para el perfil por trabajador de Estadísticas. */
+export async function listRestaurantWorkers(ownerId: string): Promise<RestaurantWorker[]> {
+  const sql = getSql();
+  const rows = await sql`
+    SELECT id, name, role
+    FROM "user"
+    WHERE id = ${ownerId} OR "ownerId" = ${ownerId}
+    ORDER BY CASE WHEN id = ${ownerId} THEN 0 ELSE 1 END, name ASC
+  `;
+  return (rows as { id: string; name: string; role: string | null }[]).map((row) => ({
+    id: row.id,
+    name: row.name,
+    role: row.role === 'kitchen' ? 'kitchen' : row.role === 'staff' ? 'staff' : 'admin',
+  }));
+}
+
 export async function findByEmail(email: string): Promise<UserRow | undefined> {
   const sql = getSql();
   const rows = await sql`

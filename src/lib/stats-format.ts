@@ -27,6 +27,24 @@ export function percentChange(current: number, previous: number): number | null 
   return ((current - previous) / previous) * 100;
 }
 
+export type WorkerRole = 'admin' | 'staff' | 'kitchen' | 'deleted';
+
+/* Etiqueta visible del rol en el perfil por trabajador. */
+export function workerRoleLabel(role: WorkerRole | string): string {
+  switch (role) {
+    case 'admin':
+      return 'Dueño / Admin';
+    case 'staff':
+      return 'Vendedor';
+    case 'kitchen':
+      return 'Cocina';
+    case 'deleted':
+      return 'Usuario eliminado';
+    default:
+      return role;
+  }
+}
+
 export type RangePreset = 'today' | '7d' | '30d' | 'month';
 
 function startOfDay(date: Date): Date {

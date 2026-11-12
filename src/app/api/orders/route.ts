@@ -101,6 +101,8 @@ export async function POST(request: NextRequest) {
       source: body.source || 'api',
       notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : undefined,
       zone: body.zone,
+      createdBy: access.userId,
+      createdByName: access.name ?? undefined,
     });
 
     if (matchedTable) await tableStore.updateStatus(userId, matchedTable.id, 'occupied');

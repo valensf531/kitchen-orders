@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink } from 'lucide-react';
+import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink, Store } from 'lucide-react';
 import { Zone } from '@/types/table';
 import { normalizeMenuStyle, type MenuStyle } from '@/lib/menu-style';
 import {
@@ -61,16 +61,52 @@ interface MenuItem {
   featured: boolean;
 }
 
-type ConfigTab = 'zones' | 'menu' | 'appearance' | 'tags' | 'qrs' | 'staff';
+type ConfigTab =
+  | 'brand'
+  | 'zones'
+  | 'menu'
+  | 'appearance'
+  | 'tags'
+  | 'qrs'
+  | 'staff'
+  | 'account';
 
-const CONFIG_TABS: { id: ConfigTab; label: string; icon: typeof MapPin; hint: string }[] = [
-  { id: 'zones', label: 'Local', icon: MapPin, hint: 'Zonas del salón' },
-  { id: 'menu', label: 'Menú', icon: UtensilsCrossed, hint: 'Categorías y productos' },
-  { id: 'appearance', label: 'Apariencia', icon: Palette, hint: 'Estilo y colores del menú' },
-  { id: 'tags', label: 'Etiquetas', icon: Tags, hint: 'Sellos de los productos' },
-  { id: 'qrs', label: 'QRs', icon: QrCode, hint: 'Para mesas y redes' },
-  { id: 'staff', label: 'Personal', icon: Users, hint: 'Vendedores y cocineros' },
+interface ConfigTabDef {
+  id: ConfigTab;
+  label: string;
+  icon: typeof MapPin;
+  hint: string;
+}
+
+/* Agrupación del menú de Configuración: restaurante, operación y cuenta.
+   Las opciones nuevas (Marca, Mi cuenta) dejan de estar mezcladas con QRs. */
+const CONFIG_GROUPS: { label: string; tabs: ConfigTabDef[] }[] = [
+  {
+    label: 'Restaurante',
+    tabs: [
+      { id: 'brand', label: 'Marca', icon: Store, hint: 'Nombre, logo, moneda y zona horaria.' },
+      { id: 'zones', label: 'Local', icon: MapPin, hint: 'Zonas del salón y sus mesas.' },
+      { id: 'menu', label: 'Menú', icon: UtensilsCrossed, hint: 'Categorías y productos de la carta.' },
+      { id: 'appearance', label: 'Apariencia', icon: Palette, hint: 'Estilo y colores de la carta pública.' },
+      { id: 'tags', label: 'Etiquetas', icon: Tags, hint: 'Sellos para destacar productos.' },
+    ],
+  },
+  {
+    label: 'Operación',
+    tabs: [
+      { id: 'qrs', label: 'QRs', icon: QrCode, hint: 'Links y tarjetas para mesas y redes.' },
+      { id: 'staff', label: 'Personal', icon: Users, hint: 'Vendedores y cocineros.' },
+    ],
+  },
+  {
+    label: 'Cuenta',
+    tabs: [
+      { id: 'account', label: 'Mi cuenta', icon: KeyRound, hint: 'Tu contraseña y seguridad.' },
+    ],
+  },
 ];
+
+const CONFIG_TABS = CONFIG_GROUPS.flatMap((group) => group.tabs);
 
 const THEME_COLOR_FIELDS: { key: keyof MenuTheme; label: string }[] = [
   { key: 'primary', label: 'Principal' },
@@ -158,7 +194,7 @@ function compressImageToDataUrl(file: File, maxSize = 1024, quality = 0.82): Pro
 }
 
 export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<ConfigTab>('zones');
+  const [activeTab, setActiveTab] = useState<ConfigTab>('brand');
   const [zones, setZones] = useState<Zone[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -585,6 +621,8 @@ export function SettingsPage() {
   /* Cambio de contraseña propio (better-auth verifica la actual). */
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [submittingPassword, setSubmittingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState('');
   const [passwordNotice, setPasswordNotice] = useState('');
@@ -1383,60 +1421,248 @@ export function SettingsPage() {
     }
   };
 
-  return (
-    <div className="p-4 sm:p-6">
-      <div className="max-w-4xl mx-auto">
-        <div className="flex items-center gap-3 mb-2">
-          <div className="w-10 h-10 rounded-lg bg-slate-700 flex items-center justify-center">
-            <Settings className="w-5 h-5 text-white" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-800 leading-tight">Configuración</h1>
-            <p className="text-xs text-slate-500">Tu cuenta primero, después el restaurante por secciones.</p>
-          </div>
-        </div>
+  const activeTabDef = CONFIG_TABS.find((tab) => tab.id === activeTab) ?? CONFIG_TABS[0];
+  const ActiveTabIcon = activeTabDef.icon;
+  const tabCount = (id: ConfigTab): number | null => {
+    switch (id) {
+      case 'zones':
+        return zones.length;
+      case 'menu':
+        return menuItems.length;
+      case 'tags':
+        return customTags.length;
+      case 'staff':
+        return staff.length;
+      default:
+        return null;
+    }
+  };
 
-        <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400 mt-6 mb-2">Tu cuenta</p>
-        <div className="bg-white rounded-xl border border-slate-200 overflow-hidden mb-6">
-          <div className="p-4 border-b border-slate-100">
-            <h2 className="font-semibold text-slate-800 flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-slate-400" />
-              Mi cuenta
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">Cambiá tu contraseña cuando quieras.</p>
-          </div>
-          <form onSubmit={handleChangePassword} className="p-4 grid sm:grid-cols-3 gap-3 items-end">
-            <label className="block">
-              <span className="block text-sm font-medium text-slate-600 mb-1">Contraseña actual</span>
+  const accountPanel = (
+    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <SectionHeader
+        title="Mi cuenta"
+        hint="Cambiá tu contraseña cuando quieras. Se cierran tus otras sesiones."
+      />
+      <form onSubmit={handleChangePassword} className="p-4 sm:p-5">
+        <div className="grid gap-3 sm:grid-cols-3 sm:items-end">
+          <label className="block">
+            <span className="block text-sm font-medium text-slate-600 mb-1">Contraseña actual</span>
+            <div className="relative">
               <input
-                type="password"
+                type={showCurrentPassword ? 'text' : 'password'}
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 autoComplete="current-password"
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                className="w-full pl-3 pr-10 py-2 border border-slate-200 rounded-lg text-sm"
               />
-            </label>
-            <label className="block">
-              <span className="block text-sm font-medium text-slate-600 mb-1">Nueva (mín. 8)</span>
+              <button
+                type="button"
+                onClick={() => setShowCurrentPassword((value) => !value)}
+                aria-label={showCurrentPassword ? 'Ocultar contraseña actual' : 'Mostrar contraseña actual'}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </label>
+          <label className="block">
+            <span className="block text-sm font-medium text-slate-600 mb-1">
+              Nueva <span className="font-normal text-slate-400">(mín. 8)</span>
+            </span>
+            <div className="relative">
               <input
-                type="password"
+                type={showNewPassword ? 'text' : 'password'}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 autoComplete="new-password"
+                className="w-full pl-3 pr-10 py-2 border border-slate-200 rounded-lg text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((value) => !value)}
+                aria-label={showNewPassword ? 'Ocultar contraseña nueva' : 'Mostrar contraseña nueva'}
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+          </label>
+          <button
+            type="submit"
+            disabled={submittingPassword}
+            className="inline-flex h-[42px] items-center justify-center gap-2 px-4 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+          >
+            {submittingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
+            Cambiar contraseña
+          </button>
+        </div>
+        {passwordError && <p className="mt-3 text-sm text-rose-600">{passwordError}</p>}
+        {passwordNotice && <p className="mt-3 text-sm text-emerald-600">{passwordNotice}</p>}
+      </form>
+    </div>
+  );
+
+  const brandPanel = (
+    <div className="space-y-4">
+      {brandingError && <p className="text-sm text-rose-600">{brandingError}</p>}
+      {brandingNotice && <p className="text-sm text-emerald-600">{brandingNotice}</p>}
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <SectionHeader
+          title="Identidad"
+          hint="Nombre y logo para las tarjetas de mesa y el menú público."
+        />
+        <div className="p-4 sm:p-5 grid gap-4 sm:grid-cols-[minmax(0,1fr)_220px]">
+          <div className="space-y-4">
+            <label className="block">
+              <span className="block text-sm font-medium text-slate-600 mb-1">
+                Nombre del restaurante
+              </span>
+              <input
+                value={brandingName}
+                onChange={(e) => setBrandingName(e.target.value)}
+                placeholder="Ej. La Esquina"
+                maxLength={80}
                 className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
               />
             </label>
-            <button
-              type="submit"
-              disabled={submittingPassword}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
-            >
-              {submittingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
-              Cambiar
-            </button>
-            {passwordError && <p className="text-sm text-rose-600 sm:col-span-3">{passwordError}</p>}
-            {passwordNotice && <p className="text-sm text-emerald-600 sm:col-span-3">{passwordNotice}</p>}
-          </form>
+            <div>
+              <span className="block text-sm font-medium text-slate-600 mb-1">Logo</span>
+              {brandingLogo ? (
+                <div className="flex items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- preview local (data URL); next/image no aplica. */}
+                  <img
+                    src={brandingLogo}
+                    alt="Logo del restaurante"
+                    className="w-16 h-16 object-contain rounded-lg border border-slate-200 bg-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setBrandingLogo(null)}
+                    className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-sm font-medium"
+                  >
+                    Quitar
+                  </button>
+                </div>
+              ) : (
+                <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-slate-200 rounded-lg py-5 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
+                  <ImagePlus className="w-5 h-5 text-slate-400" />
+                  <span className="text-sm font-medium text-slate-600">Subir logo</span>
+                  <span className="text-xs text-slate-400">PNG o JPG · se ajusta solo</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      void handleLogoChange(file);
+                    }}
+                  />
+                </label>
+              )}
+              {logoError && <p className="text-sm text-rose-600 mt-2">{logoError}</p>}
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              Vista previa
+            </p>
+            <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4 text-center shadow-sm">
+              {brandingLogo ? (
+                // eslint-disable-next-line @next/next/no-img-element -- preview local (data URL).
+                <img
+                  src={brandingLogo}
+                  alt="Vista previa del logo"
+                  className="mx-auto h-14 w-14 object-contain"
+                />
+              ) : (
+                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-xl bg-teal-50 text-lg font-black text-teal-700">
+                  {(brandingName.trim().charAt(0) || 'R').toUpperCase()}
+                </div>
+              )}
+              <p className="mt-3 truncate text-sm font-bold text-slate-800">
+                {brandingName.trim() || 'Tu restaurante'}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-400">
+                {currencyCode || 'ARS'} · {currencySymbol || '$'}
+              </p>
+              <p className="text-[11px] text-slate-400">{timezone || 'Zona horaria'}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+        <SectionHeader
+          title="Moneda y zona horaria"
+          hint="Se usan en el menú, la caja, las estadísticas y los reportes."
+        />
+        <div className="p-4 sm:p-5 grid gap-4 sm:grid-cols-3">
+          <label className="block">
+            <span className="block text-sm font-medium text-slate-600 mb-1">Zona horaria</span>
+            <input
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              placeholder="America/Argentina/Buenos_Aires"
+              list="timezone-options"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+            <datalist id="timezone-options">
+              <option value="America/Argentina/Buenos_Aires" />
+              <option value="America/Sao_Paulo" />
+              <option value="Europe/Madrid" />
+              <option value="UTC" />
+            </datalist>
+            <span className="mt-1 block text-[11px] text-slate-400">
+              Define cuándo empieza y termina el día.
+            </span>
+          </label>
+          <label className="block">
+            <span className="block text-sm font-medium text-slate-600 mb-1">Moneda (ISO)</span>
+            <input
+              value={currencyCode}
+              onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
+              maxLength={3}
+              placeholder="ARS"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm uppercase"
+            />
+            <span className="mt-1 block text-[11px] text-slate-400">
+              Código de 3 letras: ARS, USD, EUR.
+            </span>
+          </label>
+          <label className="block">
+            <span className="block text-sm font-medium text-slate-600 mb-1">
+              Símbolo de moneda
+            </span>
+            <input
+              value={currencySymbol}
+              onChange={(e) => setCurrencySymbol(e.target.value)}
+              maxLength={5}
+              placeholder="$"
+              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+            />
+            <span className="mt-1 block text-[11px] text-slate-400">
+              Se muestra antes de cada precio.
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="p-4 sm:p-6">
+      <div className="max-w-6xl mx-auto">
+        <div className="flex items-center gap-3 mb-4">
+          <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
+            <Settings className="w-5 h-5 text-white" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold text-slate-800 leading-tight">Configuración</h1>
+            <p className="text-xs text-slate-500">Restaurante, operación y tu cuenta en un solo lugar.</p>
+          </div>
         </div>
 
         {!accessLoaded ? (
@@ -1445,72 +1671,131 @@ export function SettingsPage() {
             Cargando permisos…
           </div>
         ) : !isAdmin ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-            <p className="font-bold text-slate-800">Solo administradores</p>
-            <p className="text-sm text-slate-500 mt-1">
-              Sos vendedor: podés usar Cocina, Salón y Caja, y cambiar tu contraseña arriba.
-              Las zonas, el menú, las etiquetas, los QR y el personal los gestiona un administrador.
-            </p>
+          <div className="space-y-4">
+            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
+              <p className="font-bold text-slate-800">Solo administradores</p>
+              <p className="text-sm text-slate-500 mt-1">
+                Las zonas, el menú, las etiquetas, los QR y el personal los gestiona un administrador.
+                Podés cambiar tu contraseña acá abajo.
+              </p>
+            </div>
+            {accountPanel}
           </div>
         ) : (
-        <>
-        <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400 mt-2 mb-2">Restaurante · solo administradores</p>
-        <div className="bg-white rounded-xl border border-slate-200 p-1.5 flex gap-1 mb-6 overflow-x-auto">
-          {CONFIG_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            const count =
-              tab.id === 'zones' ? zones.length :
-              tab.id === 'menu' ? menuItems.length :
-              tab.id === 'tags' ? customTags.length :
-              tab.id === 'staff' ? staff.length : null;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => { setActiveTab(tab.id); setActionNotice(''); }}
-                title={tab.hint}
-                className={`flex-1 min-w-[104px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-sm font-medium whitespace-nowrap transition-all duration-150 ${
-                  isActive ? 'bg-slate-900 text-white shadow' : 'text-slate-600 hover:bg-slate-100'
-                }`}
+          <div className="lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-6 lg:items-start">
+            <aside className="hidden lg:block">
+              <div className="sticky top-6 rounded-xl border border-slate-200 bg-white p-3">
+                {CONFIG_GROUPS.map((group, groupIndex) => (
+                  <div key={group.label} className={groupIndex === 0 ? '' : 'mt-4'}>
+                    <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                      {group.label}
+                    </p>
+                    <nav aria-label={group.label} className="space-y-1">
+                      {group.tabs.map((tab) => {
+                        const Icon = tab.icon;
+                        const isActive = activeTab === tab.id;
+                        const count = tabCount(tab.id);
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => { setActiveTab(tab.id); setActionNotice(''); }}
+                            aria-current={isActive ? 'page' : undefined}
+                            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                              isActive
+                                ? 'bg-slate-900 text-white shadow-sm'
+                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span className="flex-1 text-left">{tab.label}</span>
+                            {typeof count === 'number' && count > 0 && (
+                              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                                {count}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </nav>
+                  </div>
+                ))}
+              </div>
+            </aside>
+
+            <div className="min-w-0">
+              <nav
+                aria-label="Secciones de configuración"
+                className="mb-4 flex gap-1.5 overflow-x-auto pb-1 lg:hidden"
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                {tab.label}
-                {typeof count === 'number' && count > 0 && (
-                  <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
-                    {count}
-                  </span>
+                {CONFIG_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  const count = tabCount(tab.id);
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => { setActiveTab(tab.id); setActionNotice(''); }}
+                      aria-current={isActive ? 'page' : undefined}
+                      className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                        isActive
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                      {tab.label}
+                      {typeof count === 'number' && count > 0 && (
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              <div className="mb-4 flex flex-wrap items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                  <ActiveTabIcon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-base font-bold text-slate-800">{activeTabDef.label}</h2>
+                  <p className="text-xs text-slate-500">{activeTabDef.hint}</p>
+                </div>
+                {activeTab === 'brand' && (
+                  <button
+                    type="button"
+                    onClick={handleSaveBranding}
+                    disabled={savingBranding || !brandingLoaded}
+                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {savingBranding && <Loader2 className="h-4 w-4 animate-spin" />}
+                    Guardar marca
+                  </button>
                 )}
-              </button>
-            );
-          })}
-        </div>
+              </div>
 
-        {activeTab !== 'qrs' && activeTab !== 'staff' && (
-          <p className="text-xs text-slate-400 mb-4">
-            {CONFIG_TABS.find((t) => t.id === activeTab)?.hint}
-            {activeTab === 'zones' && ' · Las mesas de cada zona se gestionan desde Salón.'}
-            {activeTab === 'menu' && ' · Los cambios se reflejan en el QR al instante.'}
-            {activeTab === 'appearance' && ' · Los cambios se reflejan en el menú al instante.'}
-            {activeTab === 'tags' && ' · Se usan para destacar productos en el menú.'}
-          </p>
-        )}
+              {actionNotice && (
+                <div className="mb-4 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <p className="flex-1">{actionNotice}</p>
+                  <button
+                    type="button"
+                    onClick={() => setActionNotice('')}
+                    aria-label="Cerrar aviso"
+                    className="rounded-lg p-1 hover:bg-rose-100"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
 
-        {actionNotice && (
-          <div className="mb-4 p-3 bg-rose-50 border border-rose-200 rounded-xl flex items-center gap-2 text-rose-700 text-sm">
-            <AlertCircle className="w-4 h-4 flex-shrink-0" />
-            <p className="flex-1">{actionNotice}</p>
-            <button
-              type="button"
-              onClick={() => setActionNotice('')}
-              aria-label="Cerrar aviso"
-              className="p-1 hover:bg-rose-100 rounded-lg"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
+              {activeTab === 'brand' && brandPanel}
+              {activeTab === 'account' && accountPanel}
 
-        {activeTab === 'zones' && (
+              {activeTab === 'zones' && (
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <SectionHeader
               title={`Zonas del salón${zones.length > 0 ? ` (${zones.length})` : ''}`}
@@ -2409,113 +2694,6 @@ export function SettingsPage() {
 
         {activeTab === 'qrs' && (
           <div className="space-y-4">
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <SectionHeader
-              title="Marca del local"
-              hint="Nombre y logo para las tarjetas de mesa y el menú público."
-              action={
-                <button
-                  type="button"
-                  onClick={handleSaveBranding}
-                  disabled={savingBranding || !brandingLoaded}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
-                >
-                  {savingBranding && <Loader2 className="w-4 h-4 animate-spin" />}
-                  Guardar marca
-                </button>
-              }
-            />
-            <div className="p-4 grid gap-4 sm:grid-cols-2">
-              <label className="block">
-                <span className="block text-sm font-medium text-slate-600 mb-1">Nombre del restaurante</span>
-                <input
-                  value={brandingName}
-                  onChange={(e) => setBrandingName(e.target.value)}
-                  placeholder="Ej. La Esquina"
-                  maxLength={80}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-                />
-              </label>
-              <div>
-                <span className="block text-sm font-medium text-slate-600 mb-1">Logo</span>
-                {brandingLogo ? (
-                  <div className="flex items-center gap-3">
-                    {/* eslint-disable-next-line @next/next/no-img-element -- preview local (data URL); next/image no aplica. */}
-                    <img src={brandingLogo} alt="Logo del restaurante" className="w-16 h-16 object-contain rounded-lg border border-slate-200 bg-white" />
-                    <button
-                      type="button"
-                      onClick={() => setBrandingLogo(null)}
-                      className="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg text-sm font-medium"
-                    >
-                      Quitar
-                    </button>
-                  </div>
-                ) : (
-                  <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-slate-200 rounded-lg py-5 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
-                    <ImagePlus className="w-5 h-5 text-slate-400" />
-                    <span className="text-sm font-medium text-slate-600">Subir logo</span>
-                    <span className="text-xs text-slate-400">PNG o JPG · se ajusta solo</span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="sr-only"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = '';
-                        void handleLogoChange(file);
-                      }}
-                    />
-                  </label>
-                )}
-                {logoError && <p className="text-sm text-rose-600 mt-2">{logoError}</p>}
-              </div>
-              <label className="block sm:col-span-2">
-                <span className="block text-sm font-medium text-slate-600 mb-1">
-                  Zona horaria
-                </span>
-                <input
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  placeholder="America/Argentina/Buenos_Aires"
-                  list="timezone-options"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-                />
-                <datalist id="timezone-options">
-                  <option value="America/Argentina/Buenos_Aires" />
-                  <option value="America/Sao_Paulo" />
-                  <option value="Europe/Madrid" />
-                  <option value="UTC" />
-                </datalist>
-              </label>
-              <label className="block">
-                <span className="block text-sm font-medium text-slate-600 mb-1">
-                  Moneda (ISO)
-                </span>
-                <input
-                  value={currencyCode}
-                  onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
-                  maxLength={3}
-                  placeholder="ARS"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm uppercase"
-                />
-              </label>
-              <label className="block">
-                <span className="block text-sm font-medium text-slate-600 mb-1">
-                  Símbolo de moneda
-                </span>
-                <input
-                  value={currencySymbol}
-                  onChange={(e) => setCurrencySymbol(e.target.value)}
-                  maxLength={5}
-                  placeholder="$"
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
-                />
-              </label>
-              {brandingError && <p className="text-sm text-rose-600 sm:col-span-2">{brandingError}</p>}
-              {brandingNotice && <p className="text-sm text-emerald-600 sm:col-span-2">{brandingNotice}</p>}
-            </div>
-          </div>
-
           <div className="grid gap-4 md:grid-cols-2">
             <div className="bg-slate-950 text-white rounded-xl p-5">
               <p className="text-amber-300 text-[11px] uppercase tracking-widest font-bold">1 · Para pedir en el local</p>
@@ -2699,7 +2877,8 @@ export function SettingsPage() {
           </div>
           </div>
         )}
-        </>
+            </div>
+          </div>
         )}
       </div>
 

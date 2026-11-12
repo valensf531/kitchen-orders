@@ -6,6 +6,7 @@ import {
   percentChange,
   rangeForPreset,
   toCsv,
+  workerRoleLabel,
 } from '@/lib/stats-format';
 
 describe('formatDuration', () => {
@@ -80,5 +81,14 @@ describe('toCsv / csvNumber', () => {
   it('números con coma decimal', () => {
     expect(csvNumber(1234.56)).toBe('1234,56');
     expect(csvNumber(0)).toBe('0,00');
+  });
+});
+
+describe('workerRoleLabel', () => {
+  it('traduce los roles del perfil por trabajador', () => {
+    expect(workerRoleLabel('admin')).toBe('Dueño / Admin');
+    expect(workerRoleLabel('staff')).toBe('Vendedor');
+    expect(workerRoleLabel('kitchen')).toBe('Cocina');
+    expect(workerRoleLabel('deleted')).toBe('Usuario eliminado');
   });
 });

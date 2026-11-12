@@ -230,6 +230,32 @@ body {
   display: none;
 }
 
+.font-display {
+  font-family: var(--font-display), ui-serif, Georgia, serif;
+  font-optical-sizing: auto;
+}
+
+@keyframes signin-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.signin-rise {
+  animation: signin-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .signin-rise {
+    animation: none;
+  }
+}
+
 @keyframes toast-in {
   from {
     opacity: 0;
