@@ -2,14 +2,27 @@
 
 import { useEffect, useRef } from 'react';
 
+/* Un único AudioContext reutilizado: crear uno por beep agotaba recursos en
+   tablets que quedan días abiertas. */
+let sharedContext: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioContextCtor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof window.AudioContext }).webkitAudioContext;
+  if (!AudioContextCtor) return null;
+  if (!sharedContext) sharedContext = new AudioContextCtor();
+  return sharedContext;
+}
+
 /* Beep sintetizado con Web Audio: no requiere archivo de audio. */
 export function playBeep() {
   try {
-    const AudioContextCtor =
-      window.AudioContext ??
-      (window as unknown as { webkitAudioContext?: typeof window.AudioContext }).webkitAudioContext;
-    if (!AudioContextCtor) return;
-    const ctx = new AudioContextCtor();
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
     const now = ctx.currentTime;
     for (const offset of [0, 0.18]) {
       const osc = ctx.createOscillator();
@@ -24,7 +37,6 @@ export function playBeep() {
       osc.start(now + offset);
       osc.stop(now + offset + 0.2);
     }
-    setTimeout(() => void ctx.close(), 600);
   } catch {
     /* autoplay bloqueado por el navegador: se habilita al interactuar. */
   }

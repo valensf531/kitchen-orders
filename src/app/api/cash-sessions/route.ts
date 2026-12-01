@@ -11,6 +11,8 @@ const EMPTY_SUMMARY = {
   cardTotal: 0,
   transferTotal: 0,
   otherTotal: 0,
+  discountTotal: 0,
+  tipTotal: 0,
 };
 
 export async function GET() {

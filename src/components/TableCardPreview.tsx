@@ -3,7 +3,7 @@
 import { formatZoneName } from '@/lib/table-card';
 
 /* Vista previa fiel de la tarjeta plastificable: mismo contenido que el
-   PNG generado en canvas (logo, nombre, QR, zona·mesa, sello Lumen). */
+   PNG generado en canvas (logo, nombre, QR y zona·mesa). */
 
 interface TableCardPreviewProps {
   restaurantName: string;
@@ -45,7 +45,6 @@ export function TableCardPreview({
       <p className="text-lg font-extrabold text-slate-900 mt-4">
         {formatZoneName(zoneName)} · Mesa {tableNumber}
       </p>
-      <p className="text-[11px] text-slate-400 mt-1">Hecho con Lumen</p>
     </div>
   );
 }

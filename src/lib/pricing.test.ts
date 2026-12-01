@@ -120,4 +120,112 @@ describe('resolveOrderItems', () => {
     expect(resolveOrderItems(menu, [{ name: 'Cubiertos', quantity: 1, price: -5 }], { strict: false }).ok).toBe(false);
     expect(resolveOrderItems(menu, [{ name: '', quantity: 1, price: 1 }], { strict: false }).ok).toBe(false);
   });
+
+  it('aplica variantes y guarda los modificadores', () => {
+    const withOptions: PricedMenuItem[] = [
+      {
+        id: 'pizza',
+        name: 'Pizza',
+        price: 10,
+        available: true,
+        optionGroups: [
+          {
+            id: 'size',
+            name: 'Tamaño',
+            selection: 'single',
+            required: true,
+            maxSelections: 1,
+            options: [
+              { id: 'small', name: 'Chica', priceDelta: 0 },
+              { id: 'large', name: 'Grande', priceDelta: 2 },
+            ],
+          },
+          {
+            id: 'extras',
+            name: 'Extras',
+            selection: 'multiple',
+            required: false,
+            maxSelections: 2,
+            options: [{ id: 'cheese', name: 'Queso', priceDelta: 1.5 }],
+          },
+        ],
+      },
+    ];
+    const result = resolveOrderItems(
+      withOptions,
+      [{ id: 'pizza', quantity: 2, options: { size: ['large'], extras: ['cheese'] } }],
+      { strict: true },
+    );
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.total).toBe(27);
+      expect(result.items[0].price).toBe(13.5);
+      expect(result.items[0].basePrice).toBe(10);
+      expect(result.items[0].modifiers?.map((modifier) => modifier.optionName)).toEqual([
+        'Grande',
+        'Queso',
+      ]);
+    }
+  });
+
+  it('rechaza variantes obligatorias faltantes', () => {
+    const withOptions: PricedMenuItem[] = [
+      {
+        id: 'pizza',
+        name: 'Pizza',
+        price: 10,
+        available: true,
+        optionGroups: [
+          {
+            id: 'size',
+            name: 'Tamaño',
+            selection: 'single',
+            required: true,
+            maxSelections: 1,
+            options: [{ id: 'small', name: 'Chica', priceDelta: 0 }],
+          },
+        ],
+      },
+    ];
+    const result = resolveOrderItems(withOptions, [{ id: 'pizza', quantity: 1 }], {
+      strict: true,
+    });
+    expect(result.ok).toBe(false);
+  });
+
+  it('rechaza productos sin stock', () => {
+    const result = resolveOrderItems(
+      [{ id: 'pizza', name: 'Pizza', price: 10, available: true, stock: 0 }],
+      [{ id: 'pizza', quantity: 1 }],
+      { strict: true },
+    );
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.error).toContain('agotado');
+  });
+
+  it('rechaza productos fuera del horario del restaurante', () => {
+    const item: PricedMenuItem = {
+      id: 'pizza',
+      name: 'Pizza',
+      price: 10,
+      available: true,
+      schedule: { days: [1], from: '08:00', to: '12:00' },
+    };
+    // Lunes 10:30 en Buenos Aires.
+    expect(
+      resolveOrderItems([item], [{ id: 'pizza', quantity: 1 }], {
+        strict: true,
+        timezone: 'America/Argentina/Buenos_Aires',
+        now: new Date('2026-11-09T13:30:00Z'),
+      }).ok,
+    ).toBe(true);
+    // Martes 10:30.
+    expect(
+      resolveOrderItems([item], [{ id: 'pizza', quantity: 1 }], {
+        strict: true,
+        timezone: 'America/Argentina/Buenos_Aires',
+        now: new Date('2026-11-10T13:30:00Z'),
+      }).ok,
+    ).toBe(false);
+  });
 });

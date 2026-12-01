@@ -5,7 +5,16 @@ import { downloadStatsXlsx, type StatsExportInput } from '@/lib/stats-export';
 
 const input: StatsExportInput = {
   range: { from: '2026-09-01T00:00:00.000Z', to: '2026-10-01T00:00:00.000Z', timezone: 'America/Argentina/Buenos_Aires' },
-  summary: { orders: 10, canceled: 1, revenue: 1234.5, collected: 1000, pending: 234.5, averageTicket: 123.45 },
+  summary: {
+    orders: 10,
+    canceled: 1,
+    revenue: 1234.5,
+    collected: 1000,
+    pending: 234.5,
+    averageTicket: 123.45,
+    discounts: 20,
+    tips: 50,
+  },
   products: [{ name: 'Pizza', categoryName: 'Pizzas', units: 5, revenue: 500 }],
   categories: [{ name: 'Pizzas', units: 5, revenue: 500 }],
   salesByDay: [{ day: '2026-09-30', orders: 10, revenue: 1234.5, collected: 1000 }],

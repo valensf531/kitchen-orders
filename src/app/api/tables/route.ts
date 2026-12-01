@@ -5,6 +5,14 @@ import { requireAccess, requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
 import { signTableToken } from '@/lib/table-token';
 
+function isDuplicateTableNumber(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message.includes('Ya existe') ||
+      (error as { code?: string }).code === '23505')
+  );
+}
+
 export async function GET(request: NextRequest) {
   try {
     const access = await requireAccess();
@@ -88,9 +96,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ table }, { status: 201 });
   } catch (error) {
     console.error('Failed to create table:', error);
-    if (error instanceof Error && error.message.includes('Ya existe')) {
+    if (isDuplicateTableNumber(error)) {
       return NextResponse.json(
-        { error: error.message },
+        { error: 'Ya existe una mesa con ese número en el local' },
         { status: 409 }
       );
     }

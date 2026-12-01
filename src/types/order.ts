@@ -1,3 +1,5 @@
+import type { OrderItemModifier } from '@/lib/menu-options';
+
 export type OrderStatus = 'received' | 'processing' | 'finished' | 'canceled';
 
 export type OrderItemCategory = 'food' | 'drink';
@@ -8,10 +10,20 @@ export interface OrderItem {
   name: string;
   quantity: number;
   price?: number;
+  basePrice?: number;
   notes?: string;
   category?: OrderItemCategory;
   delivered?: boolean;
   menuItemId?: string;
+  modifiers?: OrderItemModifier[];
+  canceled?: boolean;
+  canceledAt?: string;
+  canceledBy?: string;
+  canceledByName?: string;
+  cancelReason?: string;
+  paid?: boolean;
+  paidAt?: string;
+  paidPaymentId?: string;
 }
 
 export interface Order {
@@ -34,6 +46,7 @@ export interface Order {
   processingAt?: string;
   finishedAt?: string;
   paidAt?: string;
+  paidAmount?: number;
   createdBy?: string;
   createdByName?: string;
   startedBy?: string;

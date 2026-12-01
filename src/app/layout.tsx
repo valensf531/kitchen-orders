@@ -11,24 +11,27 @@ const geist = Geist({
 
 export const metadata: Metadata = {
   metadataBase: new URL(
-    process.env.NEXT_PUBLIC_BASE_URL || "https://kitchen-orders-three.vercel.app",
+    process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000",
   ),
-  title: "Lumen Kitchen",
+  title: "Pedidos y gestión del restaurante",
   description:
-    "App creada para gestionar pedidos de cocina en un restaurante de manera eficiente y organizada.",
+    "Pedidos, cocina, salón y caja conectados en un solo lugar.",
+  applicationName: "Pedidos",
+  icons: {
+    icon: "/api/public/branding/icon",
+    apple: "/api/public/branding/icon",
+  },
   openGraph: {
-    title: "Lumen Kitchen",
+    title: "Pedidos y gestión del restaurante",
     description:
-      "App creada para gestionar pedidos de cocina en un restaurante de manera eficiente y organizada.",
-    images: ["/logo.png"],
+      "Pedidos, cocina, salón y caja conectados en un solo lugar.",
     type: "website",
   },
   twitter: {
     card: "summary",
-    title: "Lumen Kitchen",
+    title: "Pedidos y gestión del restaurante",
     description:
-      "App creada para gestionar pedidos de cocina en un restaurante de manera eficiente y organizada.",
-    images: ["/logo.png"],
+      "Pedidos, cocina, salón y caja conectados en un solo lugar.",
   },
 };
 

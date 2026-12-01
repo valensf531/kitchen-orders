@@ -45,6 +45,9 @@ export interface TableCardBranding {
 function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new window.Image();
+    /* Necesario para logos servidos desde S3/R2: sin CORS el canvas queda
+       contaminado y no se puede exportar el PNG. */
+    if (/^https?:\/\//i.test(src)) img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error('image'));
     img.src = src;
@@ -117,9 +120,7 @@ export async function buildTableCardPNG(
     (nameSize + 14) +
     (24 + 24) + // subtítulo + aire
     (QR_SIZE + 24 + 28) + // QR con marco + aire
-    (placeSize + 28) + // zona · mesa + aire
-    20 + // pie
-    44; // margen inferior
+    (placeSize + 44); // zona · mesa + margen inferior
 
   const canvas = document.createElement('canvas');
   canvas.width = TABLE_CARD_W;
@@ -168,12 +169,6 @@ export async function buildTableCardPNG(
   ctx.fillStyle = '#0f172a';
   fitFont(ctx, place, maxTextWidth, 44, 800, 26);
   ctx.fillText(place, TABLE_CARD_W / 2, y);
-  y += placeSize + 28;
-
-  /* Pie con sello Lumen (siempre último) */
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '500 20px system-ui, sans-serif';
-  ctx.fillText('Hecho con Lumen', TABLE_CARD_W / 2, y);
 
   return canvas.toDataURL('image/png');
 }
@@ -201,7 +196,6 @@ export function tableCardPrintHtml(card: TableCardData, branding: TableCardBrand
     <p class="sub">Escaneá para pedir</p>
     <img class="qr" src="${card.qrDataUrl}" alt="QR ${place}" />
     <p class="place">${place}</p>
-    <p class="foot">Hecho con Lumen</p>
   </div>`;
 }
 
@@ -217,7 +211,6 @@ export function tableCardsPrintSheetHtml(cards: TableCardData[], branding: Table
   .table-card .sub { color: #64748b; margin: 0 0 4mm; font-size: 11pt; }
   .table-card .qr { width: 60mm; height: 60mm; }
   .table-card .place { font-size: 18pt; font-weight: 800; margin: 4mm 0 0; }
-  .table-card .foot { color: #94a3b8; font-size: 9pt; margin: 3mm 0 0; }
   @media print { .table-card { border: 1px solid #cbd5e1; } }
 </style></head><body>${body}<script>window.onload = () => setTimeout(() => window.print(), 300);<\/script></body></html>`;
 }

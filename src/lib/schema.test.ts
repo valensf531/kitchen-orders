@@ -5,10 +5,13 @@ import { describe, expect, it } from 'vitest';
 
 const EXPECTED_TABLES = [
   'account',
+  'app_migrations',
   'cash_sessions',
   'menu_categories',
   'menu_items',
   'menu_tags',
+  'order_payment_items',
+  'order_payments',
   'orders',
   'restaurant_settings',
   'session',
@@ -86,6 +89,7 @@ describe('schema.sql', () => {
           'display_number',
           'client_order_id',
           'payment_method',
+          'paid_amount',
           'paid_by',
           'cash_session_id',
         ]),
@@ -94,6 +98,11 @@ describe('schema.sql', () => {
       const settingsColumns = await columnNames(db, 'restaurant_settings');
       expect(settingsColumns).toEqual(
         expect.arrayContaining(['timezone', 'currency_code', 'currency_symbol']),
+      );
+
+      const menuItemColumns = await columnNames(db, 'menu_items');
+      expect(menuItemColumns).toEqual(
+        expect.arrayContaining(['option_groups', 'stock', 'schedule']),
       );
 
       const userColumns = await columnNames(db, 'user');

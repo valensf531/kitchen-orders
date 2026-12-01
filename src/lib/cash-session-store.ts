@@ -1,4 +1,5 @@
 import { getSql } from '@/lib/db';
+import { paymentStore } from '@/lib/payment-store';
 
 export type CashSessionStatus = 'open' | 'closed';
 
@@ -26,6 +27,8 @@ export interface CashSessionSummary {
   cardTotal: number;
   transferTotal: number;
   otherTotal: number;
+  discountTotal: number;
+  tipTotal: number;
 }
 
 type CashSessionRow = {
@@ -159,19 +162,20 @@ class CashSessionStore {
   async getSummary(userId: string, sessionId: string): Promise<CashSessionSummary> {
     const sql = getSql();
     await this.ensureSchema();
+    await paymentStore.ensureSchema();
     const rows = await sql`
       SELECT
         count(*)::int AS orders,
-        COALESCE(sum(total), 0) AS total,
-        COALESCE(sum(total) FILTER (WHERE payment_method = 'cash'), 0) AS cash_total,
-        COALESCE(sum(total) FILTER (WHERE payment_method = 'card'), 0) AS card_total,
-        COALESCE(sum(total) FILTER (WHERE payment_method = 'transfer'), 0) AS transfer_total,
-        COALESCE(sum(total) FILTER (WHERE payment_method = 'other'), 0) AS other_total
-      FROM orders
+        COALESCE(sum(total_charged), 0) AS total,
+        COALESCE(sum(total_charged) FILTER (WHERE method = 'cash'), 0) AS cash_total,
+        COALESCE(sum(total_charged) FILTER (WHERE method = 'card'), 0) AS card_total,
+        COALESCE(sum(total_charged) FILTER (WHERE method = 'transfer'), 0) AS transfer_total,
+        COALESCE(sum(total_charged) FILTER (WHERE method = 'other'), 0) AS other_total,
+        COALESCE(sum(discount_amount), 0) AS discount_total,
+        COALESCE(sum(tip_amount), 0) AS tip_total
+      FROM order_payments
       WHERE user_id = ${userId}
         AND cash_session_id = ${sessionId}
-        AND paid_at IS NOT NULL
-        AND status != 'canceled'
     `;
     const row = (rows[0] ?? {}) as Record<string, string | number>;
     return {
@@ -181,6 +185,8 @@ class CashSessionStore {
       cardTotal: amount(row.card_total as string | number),
       transferTotal: amount(row.transfer_total as string | number),
       otherTotal: amount(row.other_total as string | number),
+      discountTotal: amount(row.discount_total as string | number),
+      tipTotal: amount(row.tip_total as string | number),
     };
   }
 

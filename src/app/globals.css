@@ -271,6 +271,43 @@ body {
   animation: toast-in 0.3s ease-out;
 }
 
+@keyframes kitchen-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.kitchen-card-in {
+  animation: kitchen-card-in 0.22s ease-out both;
+}
+
+@keyframes sheet-in {
+  from {
+    opacity: 0.6;
+    transform: translateY(100%);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sheet-in {
+  animation: sheet-in 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kitchen-card-in,
+  .sheet-in {
+    animation: none;
+  }
+}
+
 /* Tarjetas QR: en pantalla se ven en el preview; al imprimir solo la tarjeta. */
 @media print {
   body * {

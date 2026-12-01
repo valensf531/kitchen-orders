@@ -10,6 +10,8 @@ export interface StatsSummary {
   collected: number;
   pending: number;
   averageTicket: number;
+  discounts: number;
+  tips: number;
 }
 
 export interface ProductSaleRow {
@@ -129,17 +131,22 @@ class StatsStore {
         (SELECT COALESCE(sum(total), 0) FROM orders
           WHERE user_id = ${userId} AND status != 'canceled'
             AND created_at >= ${from} AND created_at < ${to}) AS revenue,
-        (SELECT COALESCE(sum(total), 0) FROM orders
-          WHERE user_id = ${userId} AND status != 'canceled'
-            AND paid_at IS NOT NULL
-            AND paid_at >= ${from} AND paid_at < ${to}) AS collected,
-        (SELECT COALESCE(sum(total), 0) FROM orders
+        (SELECT COALESCE(sum(total_charged), 0) FROM order_payments
+          WHERE user_id = ${userId}
+            AND created_at >= ${from} AND created_at < ${to}) AS collected,
+        (SELECT COALESCE(sum(GREATEST(0, total - paid_amount)), 0) FROM orders
           WHERE user_id = ${userId} AND status != 'canceled'
             AND paid_at IS NULL
             AND created_at >= ${from} AND created_at < ${to}) AS pending,
         (SELECT COALESCE(avg(total), 0) FROM orders
           WHERE user_id = ${userId} AND status != 'canceled'
-            AND created_at >= ${from} AND created_at < ${to}) AS average_ticket
+            AND created_at >= ${from} AND created_at < ${to}) AS average_ticket,
+        (SELECT COALESCE(sum(discount_amount), 0) FROM order_payments
+          WHERE user_id = ${userId}
+            AND created_at >= ${from} AND created_at < ${to}) AS discounts,
+        (SELECT COALESCE(sum(tip_amount), 0) FROM order_payments
+          WHERE user_id = ${userId}
+            AND created_at >= ${from} AND created_at < ${to}) AS tips
     `;
     const row = (rows[0] ?? {}) as Record<string, string | number>;
 
@@ -150,6 +157,8 @@ class StatsStore {
       collected: numeric(row.collected),
       pending: numeric(row.pending),
       averageTicket: numeric(row.average_ticket),
+      discounts: numeric(row.discounts),
+      tips: numeric(row.tips),
     };
   }
 
@@ -172,6 +181,7 @@ class StatsStore {
         AND status != 'canceled'
         AND created_at >= ${from} AND created_at < ${to}
         AND jsonb_typeof(items) = 'array'
+        AND (elem->>'canceled') IS DISTINCT FROM 'true'
       GROUP BY 1
     `;
 
@@ -213,13 +223,11 @@ class StatsStore {
         GROUP BY 1
       ),
       collected AS (
-        SELECT (paid_at AT TIME ZONE ${tz})::date AS day,
-               COALESCE(sum(total), 0) AS collected
-        FROM orders
+        SELECT (created_at AT TIME ZONE ${tz})::date AS day,
+               COALESCE(sum(total_charged), 0) AS collected
+        FROM order_payments
         WHERE user_id = ${userId}
-          AND status != 'canceled'
-          AND paid_at IS NOT NULL
-          AND paid_at >= ${from} AND paid_at < ${to}
+          AND created_at >= ${from} AND created_at < ${to}
         GROUP BY 1
       )
       SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
@@ -335,14 +343,12 @@ class StatsStore {
     await this.ready();
 
     const rows = await sql`
-      SELECT COALESCE(NULLIF(payment_method, ''), 'other') AS method,
+      SELECT method,
              count(*)::int AS orders,
-             COALESCE(sum(total), 0) AS total
-      FROM orders
+             COALESCE(sum(total_charged), 0) AS total
+      FROM order_payments
       WHERE user_id = ${userId}
-        AND status != 'canceled'
-        AND paid_at IS NOT NULL
-        AND paid_at >= ${from} AND paid_at < ${to}
+        AND created_at >= ${from} AND created_at < ${to}
       GROUP BY 1
       ORDER BY total DESC
     `;
@@ -510,6 +516,7 @@ class StatsStore {
         AND status != 'canceled'
         AND created_at >= ${from} AND created_at < ${to}
         AND jsonb_typeof(items) = 'array'
+        AND (elem->>'canceled') IS DISTINCT FROM 'true'
         AND finished_at IS NOT NULL
       GROUP BY 1
       HAVING count(*) >= ${minOrders}

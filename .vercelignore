@@ -1,0 +1,8 @@
+.env*
+!.env.example
+backups/
+.next/
+node_modules/
+e2e/seed.json
+test-results/
+playwright-report/

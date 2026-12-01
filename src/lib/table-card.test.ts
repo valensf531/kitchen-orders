@@ -26,9 +26,10 @@ describe('validateBranding', () => {
     expect(validateBranding({ name: '', logoUrl: null })).toBeNull();
   });
 
-  it('rechaza nombre muy largo y logo no-imagen o gigante', () => {
+  it('acepta logos externos y rechaza nombre largo, esquemas raros o gigantes', () => {
     expect(validateBranding({ name: 'x'.repeat(81) })).not.toBeNull();
-    expect(validateBranding({ name: 'Bar', logoUrl: 'https://x.com/a.png' })).not.toBeNull();
+    expect(validateBranding({ name: 'Bar', logoUrl: 'https://x.com/a.png' })).toBeNull();
+    expect(validateBranding({ name: 'Bar', logoUrl: 'ftp://x.com/a.png' })).not.toBeNull();
     expect(validateBranding({ name: 'Bar', logoUrl: `data:image/png;base64,${'a'.repeat(800_000)}` })).not.toBeNull();
   });
 });
@@ -49,7 +50,7 @@ describe('table card print html', () => {
     expect(html).toContain('&lt;img onerror=x&gt;Bar');
     expect(html).not.toContain('<img onerror=x>');
     expect(html).toContain('Terraza · Mesa 5');
-    expect(html).toContain('Hecho con Lumen');
+    expect(html).not.toContain('Lumen');
   });
 
   it('la hoja incluye una tarjeta por mesa', () => {

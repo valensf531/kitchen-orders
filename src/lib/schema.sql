@@ -150,6 +150,9 @@ ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS description TEXT;
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS ingredients TEXT;
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS tags TEXT;
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS option_groups JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS stock INTEGER;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS schedule JSONB;
 
 -- Tabla de etiquetas personalizadas del menú
 CREATE TABLE IF NOT EXISTS menu_tags (
@@ -228,6 +231,13 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by_name TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_session_id VARCHAR(50);
+-- Parte del total ya saldada por pagos (permite split de cuenta).
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(10, 2) NOT NULL DEFAULT 0;
+
+-- Los pedidos históricos ya cobrados se consideran saldados por completo.
+UPDATE orders
+SET paid_amount = total
+WHERE paid_at IS NOT NULL AND paid_amount = 0;
 
 -- Idempotencia del menú público: un mismo intento de pedido no se duplica.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_user_client
@@ -264,6 +274,51 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_display_number
   ON orders(display_number)
   WHERE display_number IS NOT NULL;
 
+-- Números de mesa únicos por restaurante (no por zona). Si una base vieja
+-- tiene repetidos entre zonas, se conserva el más antiguo y los demás se
+-- renumeran por encima del máximo actual. Después de esta migración hay que
+-- reimprimir los QR de las mesas renumeradas.
+ALTER TABLE tables DROP CONSTRAINT IF EXISTS tables_number_zone_key;
+
+WITH duplicates AS (
+  SELECT id, user_id,
+         ROW_NUMBER() OVER (PARTITION BY user_id, number ORDER BY created_at, id) AS rn
+  FROM tables
+  WHERE user_id IS NOT NULL
+),
+base AS (
+  SELECT user_id, MAX(number) AS max_number
+  FROM tables
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id
+),
+renumber AS (
+  SELECT d.id,
+         b.max_number + ROW_NUMBER() OVER (PARTITION BY d.user_id ORDER BY d.id) AS new_number
+  FROM duplicates d
+  JOIN base b ON b.user_id = d.user_id
+  WHERE d.rn > 1
+)
+UPDATE tables t
+SET number = renumber.new_number,
+    updated_at = NOW()
+FROM renumber
+WHERE t.id = renumber.id;
+
+-- La cuenta abierta sigue a la mesa aunque haya cambiado de número.
+UPDATE orders o
+SET table_number = t.number,
+    updated_at = NOW()
+FROM tables t
+WHERE o.table_id = t.id
+  AND o.user_id = t.user_id
+  AND o.status != 'canceled'
+  AND o.paid_at IS NULL
+  AND o.table_number IS DISTINCT FROM t.number;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tables_user_number_unique
+  ON tables(user_id, number);
+
 -- Sesiones de caja (apertura, cierre y arqueo).
 CREATE TABLE IF NOT EXISTS cash_sessions (
   id VARCHAR(50) PRIMARY KEY,
@@ -289,6 +344,90 @@ CREATE INDEX IF NOT EXISTS idx_cash_sessions_user_status
 CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_sessions_one_open
   ON cash_sessions(user_id)
   WHERE status = 'open';
+
+-- Pagos del turno. Un cobro puede cubrir toda la cuenta, una parte o ítems
+-- sueltos. `gross_amount` es la parte de la cuenta que salda este pago,
+-- `discount_amount` lo que se descontó y `total_charged` lo que entró a caja.
+CREATE TABLE IF NOT EXISTS order_payments (
+  id VARCHAR(80) PRIMARY KEY,
+  user_id VARCHAR(255) NOT NULL,
+  cash_session_id VARCHAR(50),
+  order_id VARCHAR(50),
+  table_id VARCHAR(50),
+  table_number INTEGER,
+  table_zone VARCHAR(100),
+  method VARCHAR(20) NOT NULL DEFAULT 'other',
+  gross_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  applied_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  tip_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  total_charged NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  paid_by TEXT,
+  paid_by_name TEXT,
+  notes TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_payments_user_session
+  ON order_payments(user_id, cash_session_id);
+CREATE INDEX IF NOT EXISTS idx_order_payments_user_created
+  ON order_payments(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_payments_order
+  ON order_payments(order_id);
+
+-- Detalle por ítem cuando el cobro se hace seleccionando platos.
+CREATE TABLE IF NOT EXISTS order_payment_items (
+  payment_id VARCHAR(80) NOT NULL,
+  order_id VARCHAR(50) NOT NULL,
+  item_index INTEGER NOT NULL,
+  gross_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
+  PRIMARY KEY (payment_id, order_id, item_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_order_payment_items_order
+  ON order_payment_items(order_id);
+
+-- Backfill único: los cobros previos a la tabla de pagos quedan registrados
+-- como un pago completo para que el cierre de caja siga cuadrando.
+CREATE TABLE IF NOT EXISTS app_migrations (
+  id VARCHAR(100) PRIMARY KEY,
+  applied_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+WITH inserted AS (
+  INSERT INTO app_migrations (id) VALUES ('payments-backfill-v1')
+  ON CONFLICT DO NOTHING
+  RETURNING id
+)
+INSERT INTO order_payments (
+  id, user_id, cash_session_id, order_id, table_id, table_number, table_zone,
+  method, gross_amount, discount_amount, applied_amount, tip_amount,
+  total_charged, paid_by, paid_by_name, created_at
+)
+SELECT
+  CONCAT('PAY-LEGACY-', o.id),
+  o.user_id,
+  o.cash_session_id,
+  o.id,
+  o.table_id,
+  o.table_number,
+  o.zone,
+  COALESCE(o.payment_method, 'other'),
+  o.total,
+  0,
+  o.total,
+  0,
+  o.total,
+  o.paid_by,
+  o.paid_by_name,
+  o.paid_at
+FROM orders o, inserted
+WHERE o.paid_at IS NOT NULL
+  AND o.cash_session_id IS NOT NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM order_payments p WHERE p.order_id = o.id
+  )
+ON CONFLICT (id) DO NOTHING;
 
 -- Marca del restaurante para tarjetas QR plastificables y menú público.
 -- user_id = id del dueño (restaurantId efectivo). Solo el admin la edita.

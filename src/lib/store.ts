@@ -1,5 +1,6 @@
-import { getSql } from '@/lib/db';
+import { getSql, type Sql } from '@/lib/db';
 import { Order, CreateOrderInput, OrderStatus, OrderItem, PaymentMethod } from '@/types/order';
+import { cancelOrderItem, getOrderItemGross } from '@/lib/order-items';
 
 type OrderRow = {
   id: string;
@@ -14,6 +15,7 @@ type OrderRow = {
   processing_at: string | null;
   finished_at: string | null;
   paid_at: string | null;
+  paid_amount: string | number | null;
   created_by: string | null;
   created_by_name: string | null;
   started_by: string | null;
@@ -57,6 +59,10 @@ function mapRowToOrder(row: OrderRow): Order {
     processingAt: row.processing_at ?? undefined,
     finishedAt: row.finished_at ?? undefined,
     paidAt: row.paid_at ?? undefined,
+    paidAmount:
+      row.paid_amount === null || row.paid_amount === undefined
+        ? undefined
+        : Number(row.paid_amount) || 0,
     createdBy: row.created_by ?? undefined,
     createdByName: row.created_by_name ?? undefined,
     startedBy: row.started_by ?? undefined,
@@ -110,6 +116,8 @@ class OrderStore {
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by_name TEXT`;
         await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_session_id VARCHAR(50)`;
+        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(10, 2) NOT NULL DEFAULT 0`;
+        await sql`UPDATE orders SET paid_amount = total WHERE paid_at IS NOT NULL AND paid_amount = 0`;
         await sql`CREATE SEQUENCE IF NOT EXISTS order_counter_seq AS BIGINT START 1`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_orders_user_updated ON orders(user_id, updated_at DESC)`;
@@ -147,8 +155,8 @@ class OrderStore {
     await this.orderSchemaReady;
   }
 
-  async create(input: CreateOrderInput): Promise<Order> {
-    const sql = getSql();
+  async create(input: CreateOrderInput, db?: Sql): Promise<Order> {
+    const sql = db ?? getSql();
     await this.ensureSchema();
 
     const now = new Date().toISOString();
@@ -261,6 +269,7 @@ class OrderStore {
           AND status != 'canceled'
           AND jsonb_typeof(items) = 'array'
           AND elem->>'menuItemId' IS NOT NULL
+          AND (elem->>'canceled') IS DISTINCT FROM 'true'
         GROUP BY 1
       `,
       sql`
@@ -271,6 +280,7 @@ class OrderStore {
           AND status != 'canceled'
           AND jsonb_typeof(items) = 'array'
           AND elem->>'name' IS NOT NULL
+          AND (elem->>'canceled') IS DISTINCT FROM 'true'
         GROUP BY 1
       `,
     ]);
@@ -472,6 +482,99 @@ class OrderStore {
     `;
 
     return rows.length > 0 ? mapRowToOrder(rows[0] as OrderRow) : undefined;
+  }
+
+  /* Cancela un ítem puntual. Se bloquea si la cuenta ya tiene pagos: en ese
+     caso hace falta una devolución, que se maneja aparte. */
+  async cancelItem(
+    id: string,
+    itemIndex: number,
+    userId: string,
+    actor: { id: string; name: string | null },
+    reason: string,
+    db?: Sql,
+  ): Promise<
+    | { ok: true; order: Order; canceledItem: OrderItem; allCanceled: boolean }
+    | { ok: false; error: string; status: number }
+  > {
+    const sql = db ?? getSql();
+    await this.ensureSchema();
+
+    const rows = await sql`
+      SELECT * FROM orders
+      WHERE id = ${id} AND user_id = ${userId}
+      FOR UPDATE
+    `;
+    if (rows.length === 0) {
+      return { ok: false, error: 'Order not found', status: 404 };
+    }
+
+    const order = mapRowToOrder(rows[0] as OrderRow);
+    if (order.status === 'canceled') {
+      return { ok: false, error: 'El pedido ya está cancelado.', status: 409 };
+    }
+    if (order.paidAt) {
+      return {
+        ok: false,
+        error: 'El pedido ya está cobrado. Hace falta una devolución.',
+        status: 409,
+      };
+    }
+    if ((order.paidAmount ?? 0) > 0 || order.items.some((item) => item.paid)) {
+      return {
+        ok: false,
+        error: 'La cuenta tiene pagos parciales. Anulá el cobro antes de cancelar ítems.',
+        status: 409,
+      };
+    }
+
+    const result = cancelOrderItem({
+      items: order.items,
+      index: itemIndex,
+      actor,
+      reason,
+    });
+    if (!result.ok) {
+      return { ok: false, error: result.error, status: 409 };
+    }
+
+    const now = new Date().toISOString();
+    /* Si se cancela todo, conservamos el total original para que el reporte
+       de cancelaciones no muestre $0. La orden queda fuera de la cuenta. */
+    const nextTotal = result.allCanceled
+      ? order.total
+      : Math.max(0, Math.round((order.total - getOrderItemGross(result.canceledItem)) * 100) / 100);
+    const nextStatus = result.allCanceled ? 'canceled' : order.status;
+    const canceledAt = result.allCanceled ? now : order.canceledAt ?? null;
+    const canceledBy = result.allCanceled ? actor.id : order.canceledBy ?? null;
+    const canceledByName = result.allCanceled ? actor.name : order.canceledByName ?? null;
+    const cancelReason = result.allCanceled
+      ? `Cancelación de ítems: ${reason.trim().slice(0, 280)}`
+      : order.cancelReason ?? null;
+
+    const updated = await sql`
+      UPDATE orders
+      SET items = ${JSON.stringify(result.items)},
+          total = ${nextTotal},
+          status = ${nextStatus},
+          updated_at = ${now},
+          canceled_at = ${canceledAt},
+          canceled_by = ${canceledBy},
+          canceled_by_name = ${canceledByName},
+          cancel_reason = ${cancelReason}
+      WHERE id = ${id} AND user_id = ${userId}
+      RETURNING *
+    `;
+    if (updated.length === 0) {
+      return { ok: false, error: 'Order not found', status: 404 };
+    }
+
+    return {
+      ok: true,
+      order: mapRowToOrder(updated[0] as OrderRow),
+      canceledItem: result.canceledItem,
+      allCanceled: result.allCanceled,
+    };
   }
 
   async closeTableAccount(

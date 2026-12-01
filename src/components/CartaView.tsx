@@ -23,6 +23,18 @@ import {
   type CustomTag,
   type TagMeta,
 } from '@/lib/menu-tags';
+import { normalizeMenuStyle, type MenuStyle } from '@/lib/menu-style';
+import {
+  DEFAULT_MENU_THEME,
+  normalizeMenuTheme,
+  themeStyle,
+  type MenuTheme,
+} from '@/lib/menu-theme';
+import { VendorCredit } from '@/components/VendorCredit';
+import {
+  normalizeVendorCredit,
+  type VendorCreditConfig,
+} from '@/lib/vendor-credit';
 
 type Item = {
   id: string;
@@ -52,39 +64,48 @@ function DishCard({
   item,
   customTags,
   currencySymbol,
+  showImage,
   onOpen,
 }: {
   item: Item;
   customTags: CustomTag[];
   currencySymbol: string;
+  showImage: boolean;
   onOpen: () => void;
 }) {
   return (
-    <article className="bg-white rounded-xl border border-slate-200 flex w-56 shrink-0 snap-start flex-col overflow-hidden sm:w-64">
-      <button onClick={onOpen} className="relative block h-32 w-full bg-slate-100" aria-label={`Ver ${item.name}`}>
-        {item.imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
-          <img src={item.imageUrl} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
-        ) : (
-          <span className="flex h-full w-full items-center justify-center">
-            <ImageIcon className="h-8 w-8 text-slate-300" aria-hidden="true" />
-          </span>
-        )}
-        {item.featured && (
-          <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-amber-500 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white shadow-md">
-            <Star className="h-3 w-3" aria-hidden="true" />
-            Recomendado
-          </span>
-        )}
-      </button>
+    <article className="bg-[var(--menu-surface)] rounded-xl border border-[var(--menu-line)] flex w-56 shrink-0 snap-start flex-col overflow-hidden sm:w-64">
+      {showImage && (
+        <button onClick={onOpen} className="relative block h-32 w-full bg-[var(--menu-bg)]" aria-label={`Ver ${item.name}`}>
+          {item.imageUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
+            <img src={item.imageUrl} alt={item.name} loading="lazy" decoding="async" className="h-full w-full object-cover" />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center">
+              <ImageIcon className="h-8 w-8 text-[var(--menu-muted)]" aria-hidden="true" />
+            </span>
+          )}
+          {item.featured && (
+            <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-[var(--menu-accent)] px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-[var(--menu-on-accent)] shadow-md">
+              <Star className="h-3 w-3" aria-hidden="true" />
+              Recomendado
+            </span>
+          )}
+        </button>
+      )}
       <div className="flex flex-1 flex-col gap-2 p-3.5">
         <div className="flex items-start justify-between gap-2">
-          <span className="break-words line-clamp-2 font-semibold leading-snug text-slate-800" title={item.name}>
-            {item.name}
-          </span>
-          <span className="whitespace-nowrap font-semibold text-indigo-600">{currencySymbol}{item.price.toFixed(2)}</span>
+          <button onClick={onOpen} className="min-w-0 text-left" aria-label={`Ver ${item.name}`}>
+            <span className="break-words line-clamp-2 font-semibold leading-snug text-[var(--menu-text)]" title={item.name}>
+              {!showImage && item.featured && (
+                <Star className="mr-1 inline h-3 w-3 fill-[var(--menu-accent)] text-[var(--menu-accent)]" aria-hidden="true" />
+              )}
+              {item.name}
+            </span>
+          </button>
+          <span className="whitespace-nowrap font-semibold text-[var(--menu-primary)]">{currencySymbol}{item.price.toFixed(2)}</span>
         </div>
-        {item.description && <p className="line-clamp-2 text-xs text-slate-500">{item.description}</p>}
+        {item.description && <p className="line-clamp-2 text-xs text-[var(--menu-muted)]">{item.description}</p>}
         <div className="flex flex-wrap gap-1">
           {item.tags.slice(0, 3).map((tag) => (
             <TagBadge key={tag} meta={resolveTagMeta(tag, customTags)} />
@@ -99,6 +120,11 @@ export function CartaView() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [items, setItems] = useState<Item[]>([]);
   const [customTags, setCustomTags] = useState<CustomTag[]>([]);
+  const [menuStyle, setMenuStyle] = useState<MenuStyle>('photos');
+  const [theme, setTheme] = useState<MenuTheme>(DEFAULT_MENU_THEME);
+  const [vendorCredit, setVendorCredit] = useState<VendorCreditConfig>(() =>
+    normalizeVendorCredit(null),
+  );
   const [branding, setBranding] = useState<{ name: string; logoUrl: string | null }>({ name: '', logoUrl: null });
   const [currencySymbol, setCurrencySymbol] = useState('$');
   const [popular, setPopular] = useState<{ id: string; count: number }[]>([]);
@@ -122,6 +148,9 @@ export function CartaView() {
           return;
         }
         setCategories(data.categories ?? []);
+        setMenuStyle(normalizeMenuStyle(data.menuStyle));
+        setTheme(normalizeMenuTheme(data.theme));
+        setVendorCredit(normalizeVendorCredit(data.vendorCredit));
       setBranding({
         name: typeof data.branding?.name === 'string' ? data.branding.name : '',
         logoUrl: typeof data.branding?.logoUrl === 'string' ? data.branding.logoUrl : null,
@@ -200,10 +229,10 @@ export function CartaView() {
 
   if (loading) {
     return (
-      <div className="min-h-dvh bg-slate-50 flex items-center justify-center">
+      <div className="min-h-dvh bg-[var(--menu-bg)] flex items-center justify-center" style={themeStyle(theme)}>
         <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-slate-300 mx-auto" />
-          <p className="text-slate-500 mt-3">Cargando la carta…</p>
+          <Loader2 className="w-8 h-8 animate-spin text-[var(--menu-muted)] mx-auto" />
+          <p className="text-[var(--menu-muted)] mt-3">Cargando la carta…</p>
         </div>
       </div>
     );
@@ -211,34 +240,36 @@ export function CartaView() {
 
   if (error) {
     return (
-      <div className="min-h-dvh bg-slate-50 flex items-center justify-center p-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-8 text-center max-w-sm">
+      <div className="min-h-dvh bg-[var(--menu-bg)] flex items-center justify-center p-4" style={themeStyle(theme)}>
+        <div className="bg-[var(--menu-surface)] rounded-xl border border-[var(--menu-line)] p-8 text-center max-w-sm">
           <AlertCircle className="w-10 h-10 text-rose-400 mx-auto mb-3" />
-          <p className="font-semibold text-slate-800">No se pudo cargar la carta</p>
-          <p className="text-sm text-slate-500 mt-1">{error}</p>
+          <p className="font-semibold text-[var(--menu-text)]">No se pudo cargar la carta</p>
+          <p className="text-sm text-[var(--menu-muted)] mt-1">{error}</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-dvh bg-slate-50">
-      <header className="bg-slate-950 text-white">
+    <div className="min-h-dvh bg-[var(--menu-bg)] text-[var(--menu-text)]" style={themeStyle(theme)}>
+      <header className="bg-[var(--menu-primary)] text-[var(--menu-on-primary)]">
         <div className="max-w-4xl mx-auto px-4 py-8 text-center">
           {branding.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element -- logo del restaurante (data URL); next/image no aplica.
             <img src={branding.logoUrl} alt={branding.name || 'Logo'} className="w-16 h-16 rounded-xl object-contain bg-white mx-auto" />
           ) : (
-          <UtensilsCrossed className="w-8 h-8 mx-auto text-amber-300" aria-hidden="true" />
+          <UtensilsCrossed className="w-8 h-8 mx-auto" aria-hidden="true" />
           )}
           <h1 className="text-2xl sm:text-3xl font-black mt-2">{branding.name || 'Nuestra carta'}</h1>
-          <p className="text-slate-300 text-sm mt-1">Platos, precios y fotos · solo para mirar 😋</p>
+          <p className="text-sm mt-1 opacity-80">
+            {menuStyle === 'photos' ? 'Platos, precios y fotos · solo para mirar' : 'Platos y precios · solo para mirar'}
+          </p>
           <div className="flex items-center justify-center gap-2 mt-4">
             <a
               href={`https://wa.me/?text=${shareText}%20${encodeURIComponent(shareUrl)}`}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-500 hover:bg-emerald-600 rounded-lg text-sm font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-500 hover:bg-emerald-600 rounded-lg text-sm font-semibold text-white transition-colors"
             >
               <MessageCircle className="w-4 h-4" />
               WhatsApp
@@ -246,7 +277,7 @@ export function CartaView() {
             <button
               type="button"
               onClick={copyLink}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 rounded-lg text-sm font-semibold transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[var(--menu-on-primary)]/10 hover:bg-[var(--menu-on-primary)]/20 rounded-lg text-sm font-semibold transition-colors"
             >
               {copied ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
               {copied ? '¡Copiado!' : 'Copiar link'}
@@ -257,20 +288,20 @@ export function CartaView() {
 
       <main className="max-w-4xl mx-auto px-4 py-6 space-y-8">
         <div className="relative">
-          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--menu-muted)]" aria-hidden="true" />
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar platos…"
             aria-label="Buscar platos"
-            className="w-full pl-9 pr-9 py-2.5 border border-slate-200 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+            className="w-full pl-9 pr-9 py-2.5 border border-[var(--menu-line)] rounded-xl text-sm bg-[var(--menu-surface)] text-[var(--menu-text)] placeholder:text-[var(--menu-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--menu-accent-soft)] focus:border-[var(--menu-accent)]"
           />
           {search && (
             <button
               type="button"
               onClick={() => setSearch('')}
               aria-label="Limpiar búsqueda"
-              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-600"
+              className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[var(--menu-muted)] hover:text-[var(--menu-text)]"
             >
               <X className="w-4 h-4" />
             </button>
@@ -279,12 +310,19 @@ export function CartaView() {
 
         {featuredItems.length > 0 && !query && (
           <section aria-label="Recomendados">
-            <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-widest text-slate-500 mb-3">
-              <Star className="w-4 h-4 text-amber-500" /> Recomendados
+            <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-widest text-[var(--menu-muted)] mb-3">
+              <Star className="w-4 h-4 text-[var(--menu-accent)]" aria-hidden="true" /> Recomendados
             </h2>
             <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
               {featuredItems.map((item) => (
-                <DishCard key={item.id} item={item} customTags={customTags} currencySymbol={currencySymbol} onOpen={() => setDetailItem(item)} />
+                <DishCard
+                  key={item.id}
+                  item={item}
+                  customTags={customTags}
+                  currencySymbol={currencySymbol}
+                  showImage={menuStyle === 'photos'}
+                  onOpen={() => setDetailItem(item)}
+                />
               ))}
             </div>
           </section>
@@ -292,55 +330,85 @@ export function CartaView() {
 
         {popularList.length > 0 && !query && (
           <section aria-label="Los más pedidos">
-            <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-widest text-slate-500 mb-3">
-              <Flame className="w-4 h-4 text-orange-500" /> Los más pedidos
+            <h2 className="flex items-center gap-1.5 text-sm font-bold uppercase tracking-widest text-[var(--menu-muted)] mb-3">
+              <Flame className="w-4 h-4 text-[var(--menu-accent)]" aria-hidden="true" /> Los más pedidos
             </h2>
             <div className="flex gap-3 overflow-x-auto pb-2 snap-x">
               {popularList.map(({ item }) => (
-                <DishCard key={item.id} item={item} customTags={customTags} currencySymbol={currencySymbol} onOpen={() => setDetailItem(item)} />
+                <DishCard
+                  key={item.id}
+                  item={item}
+                  customTags={customTags}
+                  currencySymbol={currencySymbol}
+                  showImage={menuStyle === 'photos'}
+                  onOpen={() => setDetailItem(item)}
+                />
               ))}
             </div>
           </section>
         )}
 
         {sections.length === 0 ? (
-          <p className="text-center text-slate-400 py-12">
+          <p className="text-center text-[var(--menu-muted)] py-12">
             {query ? 'Sin resultados para tu búsqueda.' : 'Todavía no hay platos en la carta.'}
           </p>
         ) : (
           sections.map(({ category, sectionItems }) => (
             <section key={category.id} aria-label={category.name}>
-              <h2 className="text-lg font-bold text-slate-800 mb-3">
+              <h2 className="text-lg font-bold text-[var(--menu-text)] mb-3">
                 {category.name}{' '}
-                <span className="text-xs font-medium text-slate-400">({sectionItems.length})</span>
+                <span className="text-xs font-medium text-[var(--menu-muted)]">({sectionItems.length})</span>
               </h2>
-              <div className="grid sm:grid-cols-2 gap-3">
+              <div
+                className={
+                  menuStyle === 'photos'
+                    ? 'grid sm:grid-cols-2 gap-3'
+                    : 'overflow-hidden rounded-xl border border-[var(--menu-line)] bg-[var(--menu-surface)] divide-y divide-[var(--menu-line)]'
+                }
+              >
                 {sectionItems.map((item) => (
                   <article
                     key={item.id}
-                    className="bg-white rounded-xl border border-slate-200 overflow-hidden flex gap-3 p-3"
+                    className={
+                      menuStyle === 'photos'
+                        ? 'bg-[var(--menu-surface)] rounded-xl border border-[var(--menu-line)] overflow-hidden flex gap-3 p-3'
+                        : 'flex items-start gap-3 p-4'
+                    }
                   >
-                    <button
-                      onClick={() => setDetailItem(item)}
-                      className="relative block h-20 w-20 shrink-0 rounded-lg overflow-hidden bg-slate-100"
-                      aria-label={`Ver ${item.name}`}
-                    >
-                      {item.imageUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
-                        <img src={item.imageUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
-                      ) : (
-                        <span className="flex h-full w-full items-center justify-center">
-                          <ImageIcon className="h-6 w-6 text-slate-300" aria-hidden="true" />
-                        </span>
-                      )}
-                    </button>
+                    {menuStyle === 'photos' && (
+                      <button
+                        onClick={() => setDetailItem(item)}
+                        className="relative block h-20 w-20 shrink-0 rounded-lg overflow-hidden bg-[var(--menu-bg)]"
+                        aria-label={`Ver ${item.name}`}
+                      >
+                        {item.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
+                          <img src={item.imageUrl} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center">
+                            <ImageIcon className="h-6 w-6 text-[var(--menu-muted)]" aria-hidden="true" />
+                          </span>
+                        )}
+                      </button>
+                    )}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-semibold text-slate-800 leading-snug break-words">{item.name}</p>
-                        <p className="whitespace-nowrap font-semibold text-indigo-600">{money(item.price)}</p>
+                        <button
+                          onClick={() => setDetailItem(item)}
+                          className="min-w-0 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--menu-primary)]"
+                          aria-label={`Ver ${item.name}`}
+                        >
+                          <p className="font-semibold text-[var(--menu-text)] leading-snug break-words">
+                            {item.featured && (
+                              <Star className="mr-1 inline h-3.5 w-3.5 fill-[var(--menu-accent)] text-[var(--menu-accent)]" aria-hidden="true" />
+                            )}
+                            {item.name}
+                          </p>
+                        </button>
+                        <p className="whitespace-nowrap font-semibold text-[var(--menu-primary)]">{money(item.price)}</p>
                       </div>
                       {item.description && (
-                        <p className="line-clamp-2 text-xs text-slate-500 mt-0.5">{item.description}</p>
+                        <p className="line-clamp-2 text-xs text-[var(--menu-muted)] mt-0.5">{item.description}</p>
                       )}
                       <div className="flex flex-wrap gap-1 mt-1.5">
                         {item.tags.slice(0, 3).map((tag) => (
@@ -356,6 +424,14 @@ export function CartaView() {
         )}
       </main>
 
+      <footer className="max-w-4xl mx-auto px-4 pb-8 pt-2">
+        <VendorCredit
+          config={vendorCredit}
+          placement="carta"
+          referrer={branding.name}
+        />
+      </footer>
+
       {detailItem && (
         <div
           className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
@@ -366,40 +442,53 @@ export function CartaView() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="carta-detail-title"
-            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-xl bg-white shadow-2xl sm:rounded-xl"
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-xl bg-[var(--menu-surface)] shadow-2xl sm:rounded-xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="relative h-44 w-full bg-slate-100">
-              {detailItem.imageUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
-                <img src={detailItem.imageUrl} alt={detailItem.name} className="h-full w-full object-cover" />
-              ) : (
-                <span className="flex h-full w-full items-center justify-center">
-                  <ImageIcon className="h-12 w-12 text-slate-300" aria-hidden="true" />
-                </span>
-              )}
-              <button
-                onClick={() => setDetailItem(null)}
-                aria-label="Cerrar detalle"
-                className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white/90 text-slate-600 shadow"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+            {menuStyle === 'photos' && (
+              <div className="relative h-44 w-full bg-[var(--menu-bg)]">
+                {detailItem.imageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- foto de usuario (data:/externa//api); next/image no optimiza ni abarata aquí.
+                  <img src={detailItem.imageUrl} alt={detailItem.name} className="h-full w-full object-cover" />
+                ) : (
+                  <span className="flex h-full w-full items-center justify-center">
+                    <ImageIcon className="h-12 w-12 text-[var(--menu-muted)]" aria-hidden="true" />
+                  </span>
+                )}
+                <button
+                  onClick={() => setDetailItem(null)}
+                  aria-label="Cerrar detalle"
+                  className="absolute right-4 top-4 inline-flex h-9 w-9 items-center justify-center rounded-full bg-[var(--menu-surface)] text-[var(--menu-muted)] shadow transition-colors hover:text-[var(--menu-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--menu-primary)]"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
             <div className="p-5">
               <div className="flex items-start justify-between gap-3">
-                <h2 id="carta-detail-title" className="text-lg font-bold text-slate-800">
+                <h2 id="carta-detail-title" className="text-lg font-bold text-[var(--menu-text)]">
                   {detailItem.name}
                 </h2>
-                <p className="whitespace-nowrap text-lg font-bold text-indigo-600">
+                <div className="flex shrink-0 items-center gap-2">
+                  <p className="whitespace-nowrap text-lg font-bold text-[var(--menu-primary)]">
                     {money(detailItem.price)}
-                </p>
+                  </p>
+                  {menuStyle === 'list' && (
+                    <button
+                      onClick={() => setDetailItem(null)}
+                      aria-label="Cerrar detalle"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[var(--menu-bg)] text-[var(--menu-muted)] transition-colors hover:bg-[var(--menu-primary-soft)] hover:text-[var(--menu-text)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--menu-primary)]"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
               {detailItem.description && (
-                <p className="text-sm text-slate-600 mt-2">{detailItem.description}</p>
+                <p className="text-sm text-[var(--menu-muted)] mt-2">{detailItem.description}</p>
               )}
               {detailItem.ingredients && (
-                <p className="text-xs text-slate-400 mt-2">{detailItem.ingredients}</p>
+                <p className="text-xs text-[var(--menu-muted)] mt-2">{detailItem.ingredients}</p>
               )}
               <div className="flex flex-wrap gap-1.5 mt-3">
                 {detailItem.tags.map((tag) => (

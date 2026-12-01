@@ -1,13 +1,17 @@
 'use client';
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import QRCode from 'qrcode';
 import { Table, ZoneType, TableStatus, STATUS_CONFIG, SHAPE_CONFIG } from '@/types/table';
+import type { Order } from '@/types/order';
 import { useAccess } from '@/hooks/use-access';
+import { useNow } from '@/hooks/use-now';
 import { TableCardPreview } from './TableCardPreview';
 import { ConfirmDialog } from './ConfirmDialog';
 import { buildTableMenuUrl, buildTableCardPNG, downloadDataUrl, tableCardsPrintSheetHtml, openPrintWindow } from '@/lib/table-card';
-import { Plus, X, Hash, MapPin, Loader2, AlertCircle, Users, Circle, Square, RectangleHorizontal, Trash2, Edit3, CheckCircle, CreditCard, Banknote, QrCode, ExternalLink, Printer, Download, Minus } from 'lucide-react';
+import { getMinutesSince } from '@/lib/kitchen';
+import { getOpenTableAccounts } from '@/lib/dining';
+import { Plus, X, Hash, MapPin, Loader2, AlertCircle, Users, Circle, Square, RectangleHorizontal, Trash2, Edit3, CheckCircle, CreditCard, Banknote, QrCode, ExternalLink, Printer, Download, Minus, PlusCircle, RefreshCw } from 'lucide-react';
 
 type TableShape = 'circle' | 'square' | 'rectangle';
 
@@ -30,7 +34,7 @@ interface TableFormModalProps {
   seats: number;
   onSeatsChange: (n: number) => void;
   zoneLabel: string;
-  /* Números ya ocupados en la zona (en edición excluye la mesa actual). */
+  /* Números ya ocupados en el local (en edición excluye la mesa actual). */
   existingNumbers: number[];
   serverError: string | null;
   suggestedNumber: number | null;
@@ -100,7 +104,7 @@ function TableFormModal({
                 />
               </div>
               {duplicate ? (
-                <p className="text-sm text-rose-600 mt-1.5">Ya existe la mesa {parsed} en esta zona.</p>
+                <p className="text-sm text-rose-600 mt-1.5">Ya existe la mesa {parsed} en el local.</p>
               ) : showSuggestion ? (
                 <button
                   type="button"
@@ -214,14 +218,28 @@ function TableFormModal({
 interface FloorPlanProps {
   zone: ZoneType;
   zoneName?: string;
+  orders?: Order[];
+  onStartOrder?: (zone: ZoneType, tableNumber: number) => void;
+  onOpenCashier?: () => void;
 }
 
-export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
+export function FloorPlan({
+  zone,
+  zoneName,
+  orders = [],
+  onStartOrder,
+  onOpenCashier,
+}: FloorPlanProps) {
   const displayName = zoneName || zone;
   const { isAdmin } = useAccess();
+  const now = useNow(60000);
   const [tables, setTables] = useState<Table[]>([]);
+  const [allTableNumbers, setAllTableNumbers] = useState<number[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [currencySymbol, setCurrencySymbol] = useState('$');
+  const [busyTableId, setBusyTableId] = useState<string | null>(null);
+  const tablesRequestRef = useRef(0);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [editingTable, setEditingTable] = useState<Table | null>(null);
@@ -249,6 +267,8 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
         }
         setBrandingName(data.branding?.name ?? '');
         setBrandingLogo(data.branding?.logoUrl ?? null);
+        const symbol = data.branding?.currencySymbol;
+        if (typeof symbol === 'string' && symbol.trim()) setCurrencySymbol(symbol.trim());
       })
       .catch(() => {});
     return () => {
@@ -260,6 +280,25 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
     publicBaseUrl ||
     process.env.NEXT_PUBLIC_BASE_URL ||
     (typeof window !== 'undefined' ? window.location.origin : '');
+
+  const money = (value: number) =>
+    `${currencySymbol}${(Number(value) || 0).toFixed(2)}`;
+
+  /* Cuentas abiertas por mesa: el salón ve consumo, total y antigüedad sin
+     entrar a Caja. Se calcula con los pedidos que ya llegan por SSE. */
+  const openAccounts = useMemo(
+    () => getOpenTableAccounts(orders, tables, zone),
+    [orders, tables, zone],
+  );
+
+  const openAccountsTotal = useMemo(
+    () =>
+      Array.from(openAccounts.values()).reduce(
+        (sum, account) => sum + account.total,
+        0,
+      ),
+    [openAccounts],
+  );
 
   const tableMenuUrl = (table: Table) => {
     if (!publicOrigin || !restaurantId || !table.publicToken) return '';
@@ -277,6 +316,7 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
     setQrDataUrl('');
     const url = tableMenuUrl(table);
     if (!url) {
+      setQrTable(null);
       setError('No se pudo firmar el QR de la mesa. Recargá la página.');
       return;
     }
@@ -289,6 +329,8 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       setQrDataUrl(dataUrl);
     } catch (err) {
       console.error('Failed to generate QR:', err);
+      setQrTable(null);
+      setError('No se pudo generar el QR. Reintentá.');
     }
   };
 
@@ -316,29 +358,49 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
   };
 
   const fetchTables = useCallback(async () => {
+    const requestId = ++tablesRequestRef.current;
     try {
-      const res = await fetch(`/api/tables?zone=${zone}`);
+      const res = await fetch(`/api/tables?zone=${encodeURIComponent(zone)}`);
       if (!res.ok) throw new Error('Error al cargar mesas');
       const data = await res.json();
+      if (requestId !== tablesRequestRef.current) return;
       const next = data.tables || [];
       /* Evita re-renderizar el plan si no cambió nada. */
       setTables(prev => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
       setError(null);
     } catch (err) {
+      if (requestId !== tablesRequestRef.current) return;
       console.error('Failed to fetch tables:', err);
-      setError('Error al cargar las mesas');
-      setTables([]);
+      /* Un corte momentáneo no debe borrar las mesas ya cargadas. */
+      setError('No se pudieron actualizar las mesas. Reintentá.');
     } finally {
-      setLoading(false);
+      if (requestId === tablesRequestRef.current) setLoading(false);
     }
   }, [zone]);
 
+  /* Números de todas las zonas: el número de mesa es único por local. */
+  const fetchAllTableNumbers = useCallback(async () => {
+    try {
+      const res = await fetch('/api/tables');
+      if (!res.ok) return;
+      const data = await res.json();
+      setAllTableNumbers(
+        (data.tables ?? []).map((table: { number: number }) => Number(table.number)),
+      );
+    } catch {
+      /* El servidor sigue validando la unicidad al guardar. */
+    }
+  }, []);
+
   useEffect(() => {
     setLoading(true);
-    fetchTables();
-    const interval = setInterval(fetchTables, 15000);
+    void fetchTables();
+    void fetchAllTableNumbers();
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchTables();
+    }, 10000);
     return () => clearInterval(interval);
-  }, [fetchTables]);
+  }, [fetchTables, fetchAllTableNumbers]);
 
   const handleCreateTable = async () => {
     const number = parseInt(newTableNumber, 10);
@@ -346,8 +408,12 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       setFormError('Ingresá un número de mesa válido');
       return;
     }
-    if (tables.some((t) => t.number === number)) {
-      setFormError(`Ya existe la mesa ${number} en esta zona`);
+    const numbers =
+      allTableNumbers.length > 0
+        ? allTableNumbers
+        : tables.map((table) => table.number);
+    if (numbers.includes(number)) {
+      setFormError(`Ya existe la mesa ${number} en el local`);
       return;
     }
 
@@ -367,6 +433,7 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       }
 
       await fetchTables();
+      void fetchAllTableNumbers();
       setShowCreateModal(false);
       setNewTableNumber('');
       setNewTableShape('circle');
@@ -387,8 +454,12 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       setFormError('Ingresá un número de mesa válido');
       return;
     }
-    if (tables.some((t) => t.id !== editingTable.id && t.number === number)) {
-      setFormError(`Ya existe la mesa ${number} en esta zona`);
+    const numbers =
+      allTableNumbers.length > 0
+        ? allTableNumbers
+        : tables.map((table) => table.number);
+    if (number !== editingTable.number && numbers.includes(number)) {
+      setFormError(`Ya existe la mesa ${number} en el local`);
       return;
     }
 
@@ -408,6 +479,7 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       }
 
       await fetchTables();
+      void fetchAllTableNumbers();
       setShowEditModal(false);
       setEditingTable(null);
       setNewTableNumber('');
@@ -426,6 +498,8 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
   } | null>(null);
 
   const handleStatusChange = async (id: string, status: TableStatus) => {
+    if (busyTableId) return;
+    setBusyTableId(id);
     setStatusError((prev) => {
       if (!prev[id]) return prev;
       const next = { ...prev };
@@ -449,6 +523,8 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
         ...prev,
         [id]: err instanceof Error ? err.message : 'Error al actualizar estado',
       }));
+    } finally {
+      setBusyTableId(null);
     }
   };
 
@@ -468,6 +544,7 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
       return;
     }
 
+    setBusyTableId(table.id);
     try {
       const res = await fetch(`/api/tables/${table.id}`, { method: 'DELETE' });
       if (!res.ok) {
@@ -475,13 +552,21 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
         throw new Error(data?.error || 'No se pudo eliminar la mesa.');
       }
       await fetchTables();
+      void fetchAllTableNumbers();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo eliminar la mesa.');
+    } finally {
+      setBusyTableId(null);
     }
   };
 
   const openCreateModal = () => {
-    const next = tables.length > 0 ? Math.max(...tables.map((t) => t.number)) + 1 : 1;
+    void fetchAllTableNumbers();
+    const numbers =
+      allTableNumbers.length > 0
+        ? allTableNumbers
+        : tables.map((table) => table.number);
+    const next = numbers.length > 0 ? Math.max(...numbers) + 1 : 1;
     setNewTableNumber(String(next));
     setNewTableShape('circle');
     setNewTableSeats(4);
@@ -490,6 +575,7 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
   };
 
   const openEditModal = (table: Table) => {
+    void fetchAllTableNumbers();
     setEditingTable(table);
     setNewTableNumber(table.number.toString());
     setNewTableShape(table.shape);
@@ -520,16 +606,38 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [showCreateModal, showEditModal]);
 
-  /* Números ocupados y siguiente sugerido (solo para crear). */
-  const createExistingNumbers = tables.map((t) => t.number);
-  const suggestedNumber = tables.length > 0 ? Math.max(...tables.map((t) => t.number)) + 1 : 1;
-  const editExistingNumbers = editingTable ? tables.filter((t) => t.id !== editingTable.id).map((t) => t.number) : [];
+  useEffect(() => {
+    if (!qrTable) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setQrTable(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [qrTable]);
+
+  /* Números ocupados y siguiente sugerido (único en todo el local). */
+  const numbersInInstance =
+    allTableNumbers.length > 0
+      ? allTableNumbers
+      : tables.map((table) => table.number);
+  const createExistingNumbers = numbersInInstance;
+  const suggestedNumber =
+    numbersInInstance.length > 0 ? Math.max(...numbersInInstance) + 1 : 1;
+  const editExistingNumbers = editingTable
+    ? numbersInInstance.filter((number) => number !== editingTable.number)
+    : [];
 
   const statusCounts = {
-    available: tables.filter(t => t.status === 'available').length,
-    occupied: tables.filter(t => t.status === 'occupied').length,
-    pending_payment: tables.filter(t => t.status === 'pending_payment').length,
-    paid: tables.filter(t => t.status === 'paid').length,
+    available: tables.filter(
+      (table) => !openAccounts.has(table.id) && table.status === 'available',
+    ).length,
+    occupied: tables.filter(
+      (table) =>
+        (openAccounts.has(table.id) && table.status === 'available') ||
+        table.status === 'occupied',
+    ).length,
+    pending_payment: tables.filter((table) => table.status === 'pending_payment').length,
+    paid: tables.filter((table) => table.status === 'paid').length,
   };
 
   const statusIcons = { available: CheckCircle, occupied: Users, pending_payment: CreditCard, paid: Banknote };
@@ -547,131 +655,264 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
 
   return (
     <div className="h-full flex flex-col">
-      <div className="p-4 border-b border-slate-200 bg-white">
+      <div className="border-b border-slate-200 bg-white p-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-              <MapPin className="w-5 h-5 text-teal-600" />
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-800">
+              <MapPin className="h-5 w-5 text-teal-600" aria-hidden="true" />
               {displayName}
             </h2>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {(Object.keys(STATUS_CONFIG) as TableStatus[]).map((status) => {
                 const config = STATUS_CONFIG[status];
                 const count = statusCounts[status];
                 const StatusIcon = statusIcons[status];
                 return (
-                  <div key={status} className={`flex items-center gap-1.5 px-2 py-1 rounded-lg text-xs font-medium ${config.bgLight} ${config.color}`} title={config.label}>
-                    <StatusIcon className="w-3.5 h-3.5" />
+                  <div
+                    key={status}
+                    className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium ${config.bgLight} ${config.color}`}
+                    title={`${config.label}: ${count}`}
+                    aria-label={`${config.label}: ${count}`}
+                  >
+                    <StatusIcon className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{count}</span>
                   </div>
                 );
               })}
             </div>
+            {openAccounts.size > 0 && (
+              <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-800">
+                <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
+                {openAccounts.size} cuenta{openAccounts.size === 1 ? '' : 's'} ·{' '}
+                {money(openAccountsTotal)}
+              </div>
+            )}
           </div>
-          
+
           {isAdmin && (
-          <button
-            onClick={openCreateModal}
-            className="flex items-center gap-2 px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-medium transition-all duration-150 shadow-lg shadow-teal-600/20"
-          >
-            <Plus className="w-4 h-4" />
-            Nueva Mesa
-          </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 font-medium text-white shadow-lg shadow-teal-600/20 transition-all duration-150 hover:bg-teal-700"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              Nueva Mesa
+            </button>
           )}
         </div>
       </div>
 
       {error && (
-        <div className="mx-4 mt-4 p-3 bg-rose-50 border border-rose-200 rounded-lg flex items-center gap-2 text-rose-700 text-sm">
-          <AlertCircle className="w-4 h-4 flex-shrink-0" />
-          <p>{error}</p>
+        <div
+          role="alert"
+          className="mx-4 mt-4 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700"
+        >
+          <AlertCircle className="h-4 w-4 flex-shrink-0" aria-hidden="true" />
+          <p className="flex-1">{error}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setError(null);
+              void fetchTables();
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-rose-100"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Reintentar
+          </button>
         </div>
       )}
 
-      <div className="flex-1 p-4 overflow-auto">
+      <div className="flex-1 overflow-auto p-4">
         {tables.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full text-slate-400">
-            <div className="w-16 h-16 rounded-xl bg-slate-100 flex items-center justify-center mb-4">
-              <Users className="w-8 h-8 text-slate-300" />
+          <div className="flex h-full flex-col items-center justify-center text-slate-400">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100">
+              <Users className="h-8 w-8 text-slate-300" aria-hidden="true" />
             </div>
-            <p className="text-base font-medium text-slate-600">No hay mesas</p>
-            <p className="text-sm text-slate-400 mt-1">Añade mesas para comenzar</p>
+            <p className="text-base font-medium text-slate-600">
+              No hay mesas en esta zona
+            </p>
+            <p className="mt-1 max-w-xs text-center text-sm text-slate-400">
+              {isAdmin
+                ? 'Creá la primera mesa con el botón Nueva Mesa.'
+                : 'Pedile al administrador que configure las mesas.'}
+            </p>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openCreateModal}
+                className="mt-4 flex items-center gap-2 rounded-lg bg-teal-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-teal-700"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                Nueva mesa
+              </button>
+            )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {tables.map((table) => {
-              const config = STATUS_CONFIG[table.status];
+              const account = openAccounts.get(table.id);
+              /* Si hay consumo pero el estado quedó viejo, mostramos ocupada. */
+              const effectiveStatus: TableStatus =
+                account && table.status === 'available' ? 'occupied' : table.status;
+              const config = STATUS_CONFIG[effectiveStatus];
               const shapeConfig = SHAPE_CONFIG[table.shape];
+              const busy = busyTableId === table.id;
+              const accountMinutes = account
+                ? getMinutesSince(account.oldestAt, now)
+                : 0;
+              const accountAge =
+                accountMinutes < 1 ? 'recién' : `hace ${Math.floor(accountMinutes)} min`;
+
               return (
-                <div key={table.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden hover:border-slate-300 transition-colors">
+                <div
+                  key={table.id}
+                  className={`overflow-hidden rounded-xl border bg-white transition-colors ${
+                    account
+                      ? 'border-amber-200'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
                   <div className={`${config.bgColor} p-4`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <div className={`w-11 h-11 rounded-lg bg-white/20 flex items-center justify-center ${table.shape === 'circle' ? 'rounded-full' : 'rounded-lg'}`}>
-                          <span className="text-lg font-bold text-white">{table.number}</span>
+                        <div
+                          className={`flex h-11 w-11 items-center justify-center bg-white/20 ${
+                            table.shape === 'circle' ? 'rounded-full' : 'rounded-lg'
+                          }`}
+                        >
+                          <span className="text-lg font-bold text-white">
+                            {table.number}
+                          </span>
                         </div>
                         <div>
-                          <p className="text-white font-bold">Mesa {table.number}</p>
-                          <p className="text-white/80 text-sm">{shapeConfig.label}</p>
+                          <p className="font-bold text-white">Mesa {table.number}</p>
+                          <p className="text-sm text-white/80">{shapeConfig.label}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-1">
-                        <button onClick={() => openQrModal(table)} title="Ver QR de la mesa" className="p-2 text-white/80 hover:text-white hover:bg-white/20 rounded-lg">
-                          <QrCode className="w-4 h-4" />
+                        <button
+                          type="button"
+                          onClick={() => openQrModal(table)}
+                          title="Ver QR de la mesa"
+                          aria-label={`Ver QR de la mesa ${table.number}`}
+                          className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white"
+                        >
+                          <QrCode className="h-4 w-4" aria-hidden="true" />
                         </button>
                         {isAdmin && (
-                        <>
-                        <button onClick={() => openEditModal(table)} className="p-2 text-white/80 hover:text-white hover:bg-white/20 rounded-lg">
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button onClick={() => setConfirmTable({ kind: 'delete', table })} className="p-2 text-white/80 hover:text-white hover:bg-white/20 rounded-lg">
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                        </>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(table)}
+                              title="Editar mesa"
+                              aria-label={`Editar mesa ${table.number}`}
+                              disabled={busy}
+                              className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white disabled:opacity-50"
+                            >
+                              <Edit3 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmTable({ kind: 'delete', table })}
+                              title="Eliminar mesa"
+                              aria-label={`Eliminar mesa ${table.number}`}
+                              disabled={busy}
+                              className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white disabled:opacity-50"
+                            >
+                              <Trash2 className="h-4 w-4" aria-hidden="true" />
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
                   </div>
-                  
+
                   <div className="p-4">
-                    <div className="flex items-center gap-4 mb-3 text-sm text-slate-600">
+                    <div className="mb-3 flex items-center gap-4 text-sm text-slate-600">
                       <div className="flex items-center gap-1">
-                        <Users className="w-4 h-4" />
+                        <Users className="h-4 w-4" aria-hidden="true" />
                         <span>{table.seats} lugares</span>
                       </div>
                       <div className="flex items-center gap-1">
-                        {table.shape === 'circle' && <Circle className="w-4 h-4" />}
-                        {table.shape === 'square' && <Square className="w-4 h-4" />}
-                        {table.shape === 'rectangle' && <RectangleHorizontal className="w-4 h-4" />}
+                        {table.shape === 'circle' && <Circle className="h-4 w-4" aria-hidden="true" />}
+                        {table.shape === 'square' && <Square className="h-4 w-4" aria-hidden="true" />}
+                        {table.shape === 'rectangle' && <RectangleHorizontal className="h-4 w-4" aria-hidden="true" />}
                         <span>{shapeConfig.label}</span>
                       </div>
                     </div>
-                    
-                    <div className="flex items-center gap-2 mb-3">
-                      <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold ${config.bgLight} ${config.color}`}>
+
+                    <div className="mb-3 flex items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold ${config.bgLight} ${config.color}`}
+                      >
                         {config.label}
                       </span>
                     </div>
 
-                    {table.status === 'available' || table.status === 'paid' ? (
-                      <button
-                        onClick={() => handleStatusChange(table.id, 'occupied')}
-                        className="w-full px-3 py-2 rounded-lg text-sm font-medium bg-teal-600 text-white hover:bg-teal-700 transition-all duration-150"
-                      >
-                        Marcar ocupada
-                      </button>
+                    {account ? (
+                      <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                        <div className="flex items-center justify-between gap-2 text-sm font-bold text-amber-900">
+                          <span>Cuenta abierta</span>
+                          <span>{money(account.total)}</span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] text-amber-700">
+                          {account.count} pedido{account.count === 1 ? '' : 's'} ·{' '}
+                          {accountAge}
+                        </p>
+                      </div>
                     ) : (
+                      table.status !== 'available' && (
+                        <p className="mb-3 text-[11px] text-slate-400">
+                          Sin cuenta abierta.
+                        </p>
+                      )
+                    )}
+
+                    <div className="flex gap-2">
                       <button
-                        onClick={() => handleFreeTable(table)}
-                        className="w-full px-3 py-2 rounded-lg text-sm font-medium bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 transition-all duration-150"
+                        type="button"
+                        onClick={() => onStartOrder?.(zone, table.number)}
+                        disabled={!onStartOrder || busy}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white transition-all duration-150 hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-300"
                       >
-                        Liberar mesa
+                        <PlusCircle className="h-4 w-4" aria-hidden="true" />
+                        {account ? 'Agregar pedido' : 'Tomar pedido'}
                       </button>
-                    )}
+                      {account && onOpenCashier && (
+                        <button
+                          type="button"
+                          onClick={onOpenCashier}
+                          title="Ir a Caja para cobrar"
+                          aria-label={`Ir a Caja para cobrar la mesa ${table.number}`}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50"
+                        >
+                          <Banknote className="h-4 w-4" aria-hidden="true" />
+                          <span className="hidden sm:inline">Caja</span>
+                        </button>
+                      )}
+                      {!account && table.status !== 'available' && (
+                        <button
+                          type="button"
+                          onClick={() => handleFreeTable(table)}
+                          disabled={busy}
+                          aria-label={`Liberar mesa ${table.number}`}
+                          title="Liberar mesa"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                        >
+                          {busy ? (
+                            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <X className="h-4 w-4" aria-hidden="true" />
+                          )}
+                          <span className="hidden sm:inline">Liberar</span>
+                        </button>
+                      )}
+                    </div>
+
                     {statusError[table.id] && (
-                      <p className="text-xs text-rose-600 mt-2">{statusError[table.id]}</p>
+                      <p className="mt-2 text-xs text-rose-600">{statusError[table.id]}</p>
                     )}
-                    <p className="text-[11px] text-slate-400 mt-2">La cuenta se cobra en Caja.</p>
                   </div>
                 </div>
               );
@@ -771,7 +1012,9 @@ export function FloorPlan({ zone, zoneName }: FloorPlanProps) {
               <div className="flex gap-2 w-full mt-1">
                 <button
                   type="button"
-                  onClick={() => window.open(tableMenuUrl(qrTable), '_blank')}
+                  onClick={() =>
+                    window.open(tableMenuUrl(qrTable), '_blank', 'noopener,noreferrer')
+                  }
                   className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-100"
                 >
                   <ExternalLink className="w-4 h-4" />

@@ -5,9 +5,13 @@ import { requireAccess } from '@/lib/access';
 import { canCreateOrders, canOperateTables } from '@/lib/permissions';
 import { logError } from '@/lib/log';
 import { revalidateStats } from '@/lib/stats-cache';
+import { revalidatePublicMenu } from '@/lib/menu-cache';
 import { freeTableIfEmpty } from '@/lib/order-ops';
 import { cashSessionStore } from '@/lib/cash-session-store';
+import { menuStore } from '@/lib/menu-store';
 import { isPaymentMethod } from '@/lib/payments';
+import { paymentStore, PaymentError } from '@/lib/payment-store';
+import { withTransaction } from '@/lib/db';
 
 export async function GET(
   request: NextRequest,
@@ -63,25 +67,52 @@ export async function PATCH(
         return NextResponse.json({ error: 'Medio de pago inválido' }, { status: 400 });
       }
       const paymentMethod = isPaymentMethod(body.paymentMethod) ? body.paymentMethod : 'cash';
+      const discountAmount = Number(body.discountAmount ?? 0);
+      const tipAmount = Number(body.tipAmount ?? 0);
+      if (
+        !Number.isFinite(discountAmount) ||
+        discountAmount < 0 ||
+        !Number.isFinite(tipAmount) ||
+        tipAmount < 0
+      ) {
+        return NextResponse.json(
+          { error: 'Descuento o propina inválidos' },
+          { status: 400 },
+        );
+      }
       const cashSession = await cashSessionStore.open(userId, {
         id: access.userId,
         name: access.name,
       });
-      const paidOrder = await orderStore.markOrderPaid(id, userId, {
-        paymentMethod,
-        paidBy: access.userId,
-        paidByName: access.name,
-        cashSessionId: cashSession.id,
-      });
+      try {
+        const result = await paymentStore.createPayment({
+          userId,
+          target: { kind: 'order', orderId: id },
+          discountAmount,
+          tipAmount,
+          method: paymentMethod,
+          cashSessionId: cashSession.id,
+          paidBy: access.userId,
+          paidByName: access.name,
+        });
+        if (result.closed) {
+          await freeTableIfEmpty(userId, {
+            id: result.payment.tableId ?? undefined,
+            number: result.payment.tableNumber ?? undefined,
+            zone: result.payment.tableZone,
+          });
+        }
+      } catch (error) {
+        if (error instanceof PaymentError) {
+          return NextResponse.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
+      const paidOrder = await orderStore.getById(id, userId);
       if (!paidOrder) {
         return NextResponse.json({ error: 'Order not found' }, { status: 404 });
       }
-      await freeTableIfEmpty(paidOrder.userId, {
-        id: paidOrder.tableId,
-        number: paidOrder.tableNumber,
-        zone: paidOrder.zone ?? null,
-      });
-      revalidateStats(paidOrder.userId);
+      revalidateStats(userId);
       return NextResponse.json({ order: paidOrder });
     }
     
@@ -106,6 +137,55 @@ export async function PATCH(
       return NextResponse.json({ order: updatedOrder });
     }
 
+    if (body.cancelItem !== undefined) {
+      const index = body.cancelItem?.index;
+      const reason = body.cancelItem?.reason;
+      if (
+        typeof index !== 'number' ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        typeof reason !== 'string' ||
+        !reason.trim()
+      ) {
+        return NextResponse.json(
+          { error: 'Indicá el ítem y el motivo de la cancelación' },
+          { status: 400 },
+        );
+      }
+
+      const result = await withTransaction(async (sql) => {
+        const canceled = await orderStore.cancelItem(
+          id,
+          index,
+          userId,
+          { id: access.userId, name: access.name },
+          reason,
+          sql,
+        );
+        if (canceled.ok) {
+          await menuStore.restoreStock(userId, [canceled.canceledItem], sql);
+        }
+        return canceled;
+      });
+
+      if (!result.ok) {
+        return NextResponse.json({ error: result.error }, { status: result.status });
+      }
+
+      if (result.allCanceled) {
+        await freeTableIfEmpty(order.userId, {
+          id: order.tableId,
+          number: order.tableNumber,
+          zone: order.zone ?? null,
+        });
+      }
+
+      revalidateStats(order.userId);
+      revalidatePublicMenu(order.userId);
+
+      return NextResponse.json({ order: result.order });
+    }
+
     if (!body.status) {
       return NextResponse.json(
         { error: 'Missing required field: status' },
@@ -121,6 +201,17 @@ export async function PATCH(
       );
     }
 
+    if (body.status === 'canceled' && (order.paidAt || (order.paidAmount ?? 0) > 0)) {
+      return NextResponse.json(
+        {
+          error: order.paidAt
+            ? 'El pedido ya está cobrado. Hace falta una devolución.'
+            : 'La cuenta tiene pagos parciales. Completá o anulá el cobro antes de cancelarla.',
+        },
+        { status: 409 },
+      );
+    }
+
     const updatedOrder = await orderStore.updateStatus(id, body.status, userId, {
       id: access.userId,
       name: access.name,
@@ -132,6 +223,10 @@ export async function PATCH(
 
     /* Al cancelar, si la mesa queda sin cuenta abierta se libera. */
     if (body.status === 'canceled') {
+      if (order.status !== 'canceled') {
+        await menuStore.restoreStock(userId, order.items);
+        revalidatePublicMenu(userId);
+      }
       await freeTableIfEmpty(order.userId, {
         id: order.tableId,
         number: order.tableNumber,
@@ -173,6 +268,12 @@ export async function DELETE(
     if (!canCreateOrders(access.role)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
+    if (order.paidAt || (order.paidAmount ?? 0) > 0) {
+      return NextResponse.json(
+        { error: 'El pedido tiene cobros. No se puede eliminar; usá una devolución.' },
+        { status: 409 },
+      );
+    }
 
     /* Soft-delete: el pedido queda cancelado con actor y motivo (auditoría),
        no se borra físicamente. */
@@ -187,6 +288,10 @@ export async function DELETE(
     }
 
     /* Si era el último pedido de la mesa, la mesa queda libre. */
+    if (order.status !== 'canceled') {
+      await menuStore.restoreStock(userId, order.items);
+      revalidatePublicMenu(userId);
+    }
     await freeTableIfEmpty(order.userId, {
       id: order.tableId,
       number: order.tableNumber,

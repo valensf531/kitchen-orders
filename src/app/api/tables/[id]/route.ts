@@ -9,7 +9,16 @@ import { revalidatePublicMenu } from '@/lib/menu-cache';
 import { revalidateStats } from '@/lib/stats-cache';
 import { cashSessionStore } from '@/lib/cash-session-store';
 import { isPaymentMethod } from '@/lib/payments';
+import { paymentStore, PaymentError } from '@/lib/payment-store';
 import { signTableToken } from '@/lib/table-token';
+
+function isDuplicateTableNumber(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message.includes('Ya existe') ||
+      (error as { code?: string }).code === '23505')
+  );
+}
 
 export async function GET(
   request: NextRequest,
@@ -107,18 +116,46 @@ export async function PATCH(
         return NextResponse.json({ error: 'Medio de pago inválido' }, { status: 400 });
       }
       const paymentMethod = isPaymentMethod(body.paymentMethod) ? body.paymentMethod : 'cash';
+      const discountAmount = Number(body.discountAmount ?? 0);
+      const tipAmount = Number(body.tipAmount ?? 0);
+      if (
+        !Number.isFinite(discountAmount) ||
+        discountAmount < 0 ||
+        !Number.isFinite(tipAmount) ||
+        tipAmount < 0
+      ) {
+        return NextResponse.json(
+          { error: 'Descuento o propina inválidos' },
+          { status: 400 },
+        );
+      }
       const cashSession = await cashSessionStore.open(userId, {
         id: access.userId,
         name: access.name,
       });
-      await orderStore.closeTableAccount(userId, currentTable.number, currentTable.zone, {
-        tableId: currentTable.id,
-        paymentMethod,
-        paidBy: access.userId,
-        paidByName: access.name,
-        cashSessionId: cashSession.id,
-      });
-      updateData.status = 'available';
+      try {
+        const result = await paymentStore.createPayment({
+          userId,
+          target: {
+            kind: 'table',
+            tableId: currentTable.id,
+            tableNumber: currentTable.number,
+            zone: currentTable.zone,
+          },
+          discountAmount,
+          tipAmount,
+          method: paymentMethod,
+          cashSessionId: cashSession.id,
+          paidBy: access.userId,
+          paidByName: access.name,
+        });
+        if (result.closed) updateData.status = 'available';
+      } catch (error) {
+        if (error instanceof PaymentError) {
+          return NextResponse.json({ error: error.message }, { status: error.status });
+        }
+        throw error;
+      }
       revalidateStats(userId);
     }
 
@@ -164,9 +201,9 @@ export async function PATCH(
     return NextResponse.json({ table });
   } catch (error) {
     console.error('Failed to update table:', error);
-    if (error instanceof Error && error.message.includes('Ya existe')) {
+    if (isDuplicateTableNumber(error)) {
       return NextResponse.json(
-        { error: error.message },
+        { error: 'Ya existe una mesa con ese número en el local' },
         { status: 409 }
       );
     }

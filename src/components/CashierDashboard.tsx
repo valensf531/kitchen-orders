@@ -1,20 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Order, PaymentMethod } from '@/types/order';
+import { Order } from '@/types/order';
 import { getOrderDisplayNumber } from '@/lib/order-number';
-import { PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from '@/lib/payments';
+import { getOrdersRemaining } from '@/lib/payments';
 import { ConfirmDialog } from './ConfirmDialog';
+import { PaymentDialog, type PaymentDialogTarget } from './PaymentDialog';
 import {
   Banknote,
-  Ban,
   Clock3,
-  CreditCard,
   LockKeyhole,
   Receipt,
   Table2,
   UnlockKeyhole,
-  X,
 } from 'lucide-react';
 
 type TableInfo = { id: string; number: number; zone: string; status: string };
@@ -39,6 +37,8 @@ type CashSummary = {
   cardTotal: number;
   transferTotal: number;
   otherTotal: number;
+  discountTotal: number;
+  tipTotal: number;
 };
 
 type PayTarget =
@@ -52,9 +52,9 @@ const EMPTY_SUMMARY: CashSummary = {
   cardTotal: 0,
   transferTotal: 0,
   otherTotal: 0,
+  discountTotal: 0,
+  tipTotal: 0,
 };
-
-const amount = (value: number | string | undefined) => Number(value) || 0;
 
 function zoneLabel(zone: string | undefined) {
   return (zone ?? '').replace(/_/g, ' ');
@@ -66,14 +66,12 @@ export function CashierDashboard({
   onOrdersChanged,
 }: {
   orders: Order[];
-  onCancelOrder: (id: string, status: string, reason?: string) => Promise<void> | void;
+  onCancelOrder: (id: string, status: string, reason?: string) => Promise<unknown> | void;
   onOrdersChanged?: () => void;
 }) {
   const [tables, setTables] = useState<TableInfo[]>([]);
   const [payTarget, setPayTarget] = useState<PayTarget | null>(null);
-  const [payMethod, setPayMethod] = useState<PaymentMethod>('cash');
-  const [paying, setPaying] = useState(false);
-  const [payError, setPayError] = useState('');
+  const [payNotice, setPayNotice] = useState('');
   const [cancelingId, setCancelingId] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<Order | null>(null);
   const [pageError, setPageError] = useState('');
@@ -207,7 +205,7 @@ export function CashierDashboard({
   }, [activeOrders, tables]);
 
   const openTotal = useMemo(
-    () => activeOrders.reduce((sum, order) => sum + amount(order.total), 0),
+    () => getOrdersRemaining(activeOrders),
     [activeOrders],
   );
   const expectedCash = (session?.openingAmount ?? 0) + summary.cashTotal;
@@ -216,47 +214,53 @@ export function CashierDashboard({
     ? Math.round((closingAmountNumber - expectedCash) * 100) / 100
     : 0;
 
-  const targetTotal = (target: PayTarget) =>
-    target.kind === 'table'
-      ? tableOrders(target.table).reduce((sum, order) => sum + amount(order.total), 0)
-      : amount(target.order.total);
+  const paymentDialogTarget = useMemo<PaymentDialogTarget | null>(() => {
+    if (!payTarget) return null;
+    if (payTarget.kind === 'table') {
+      return {
+        kind: 'table',
+        title: `Mesa ${payTarget.table.number}`,
+        subtitle: `Salón: ${zoneLabel(payTarget.table.zone)}`,
+        tableId: payTarget.table.id,
+        orders: tableOrders(payTarget.table),
+      };
+    }
+    const current = orders.find((order) => order.id === payTarget.order.id) ?? payTarget.order;
+    return {
+      kind: 'order',
+      title: `Pedido #${getOrderDisplayNumber(current)}`,
+      subtitle: current.tableNumber
+        ? `Mesa ${current.tableNumber} · ${zoneLabel(current.zone)}`
+        : current.customerName || 'Sin mesa',
+      orderId: current.id,
+      orders: current.status === 'canceled' || current.paidAt ? [] : [current],
+    };
+  }, [orders, payTarget, tableOrders]);
 
   const openPayment = (target: PayTarget) => {
-    setPayError('');
-    setPayMethod('cash');
+    setPayNotice('');
     setPayTarget(target);
   };
 
-  const confirmPayment = async () => {
-    if (!payTarget) return;
-    setPaying(true);
-    setPayError('');
-    try {
-      const response =
-        payTarget.kind === 'table'
-          ? await fetch(`/api/tables/${payTarget.table.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ closeAccount: true, paymentMethod: payMethod }),
-            })
-          : await fetch(`/api/orders/${payTarget.order.id}`, {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ paid: true, paymentMethod: payMethod }),
-            });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        setPayError(data?.error || 'No se pudo registrar el cobro.');
-        return;
-      }
-      setPayTarget(null);
-      await Promise.all([loadTables(), loadSession()]);
-      onOrdersChanged?.();
-    } catch {
-      setPayError('Error de red. Revisá tu conexión e intentá de nuevo.');
-    } finally {
-      setPaying(false);
+  const handlePaymentCompleted = async (notice: string) => {
+    setPayTarget(null);
+    setPayNotice(notice);
+    await Promise.all([loadTables(), loadSession()]);
+    onOrdersChanged?.();
+  };
+
+  const handleCancelItem = async (order: Order, itemIndex: number, reason: string) => {
+    const response = await fetch(`/api/orders/${order.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cancelItem: { index: itemIndex, reason } }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(data?.error || 'No se pudo cancelar el ítem.');
     }
+    await loadTables();
+    onOrdersChanged?.();
   };
 
   const handleCancelOrder = (order: Order) => {
@@ -270,9 +274,7 @@ export function CashierDashboard({
       await onCancelOrder(cancelTarget.id, 'canceled', reason.trim() || undefined);
       await loadTables();
       onOrdersChanged?.();
-      if (payTarget?.kind === 'order' && payTarget.order.id === cancelTarget.id) {
-        setPayTarget(null);
-      }
+      setPayTarget(null);
       setCancelTarget(null);
     } finally {
       setCancelingId(null);
@@ -347,9 +349,22 @@ export function CashierDashboard({
           </div>
         </div>
 
-        {(pageError || payError) && (
+        {pageError && (
           <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-            {pageError || payError}
+            {pageError}
+          </div>
+        )}
+        {payNotice && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
+            <span>{payNotice}</span>
+            <button
+              type="button"
+              onClick={() => setPayNotice('')}
+              aria-label="Cerrar aviso"
+              className="rounded-lg px-2 py-1 text-xs font-semibold hover:bg-emerald-100"
+            >
+              Cerrar
+            </button>
           </div>
         )}
         {cashNotice && (
@@ -417,12 +432,18 @@ export function CashierDashboard({
             )}
           </div>
           {session && (
-            <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-500 sm:grid-cols-4">
-              <span>Efectivo: {money(summary.cashTotal)}</span>
-              <span>Tarjeta: {money(summary.cardTotal)}</span>
-              <span>Transferencia: {money(summary.transferTotal)}</span>
-              <span>Otros: {money(summary.otherTotal)}</span>
-            </div>
+            <>
+              <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-500 sm:grid-cols-4">
+                <span>Efectivo: {money(summary.cashTotal)}</span>
+                <span>Tarjeta: {money(summary.cardTotal)}</span>
+                <span>Transferencia: {money(summary.transferTotal)}</span>
+                <span>Otros: {money(summary.otherTotal)}</span>
+              </div>
+              <p className="mt-2 text-xs text-slate-400">
+                Descuentos: {money(summary.discountTotal)} · Propinas:{' '}
+                {money(summary.tipTotal)}
+              </p>
+            </>
           )}
         </div>
 
@@ -434,7 +455,7 @@ export function CashierDashboard({
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
             {tables.map((table) => {
               const tableOrderList = tableOrders(table);
-              const total = tableOrderList.reduce((sum, order) => sum + amount(order.total), 0);
+              const total = getOrdersRemaining(tableOrderList);
               const occupied = table.status !== 'available' && table.status !== 'paid' && tableOrderList.length > 0;
               return (
                 <button
@@ -485,9 +506,9 @@ export function CashierDashboard({
 
         {orphanOrders.length > 0 && (
           <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 sm:p-5">
-            <p className="font-bold text-amber-800">Cuentas sin mesa configurada</p>
+            <p className="font-bold text-amber-800">Mostrador y cuentas sin mesa</p>
             <p className="mt-1 text-sm text-amber-700">
-              Pedidos de mesas borradas o sin vínculo. Cobralos para que no queden colgados.
+              Pedidos para llevar, de mostrador o de mesas ya eliminadas. Cobralos para que no queden pendientes.
             </p>
             <div className="mt-3 space-y-2">
               {orphanOrders.map((order) => (
@@ -500,11 +521,15 @@ export function CashierDashboard({
                       Pedido #{getOrderDisplayNumber(order)}
                     </p>
                     <p className="text-xs text-slate-500">
-                      {order.tableNumber ? `Mesa ${order.tableNumber} · ${zoneLabel(order.zone)}` : 'Sin mesa'}
+                      {order.tableNumber
+                        ? `Mesa ${order.tableNumber} · ${zoneLabel(order.zone)}`
+                        : order.customerName || 'Mostrador'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-emerald-700">{money(amount(order.total))}</span>
+                    <span className="font-bold text-emerald-700">
+                      {money(getOrdersRemaining([order]))}
+                    </span>
                     <button
                       type="button"
                       onClick={() => openPayment({ kind: 'order', order })}
@@ -579,138 +604,21 @@ export function CashierDashboard({
           </div>
         )}
 
-        {payTarget && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm">
-            <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white shadow-2xl">
-              <div className="flex items-start justify-between gap-4 border-b p-5">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-widest text-emerald-600">
-                    Cuenta
-                  </p>
-                  <h2 className="mt-1 text-2xl font-black">
-                    {payTarget.kind === 'table'
-                      ? `Mesa ${payTarget.table.number}`
-                      : `Pedido #${getOrderDisplayNumber(payTarget.order)}`}
-                  </h2>
-                  <p className="text-sm text-slate-500">
-                    {payTarget.kind === 'table'
-                      ? `Salón: ${zoneLabel(payTarget.table.zone)}`
-                      : payTarget.order.tableNumber
-                        ? `Mesa ${payTarget.order.tableNumber} · ${zoneLabel(payTarget.order.zone)}`
-                        : 'Sin mesa'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPayTarget(null)}
-                  className="rounded-xl p-2 text-slate-400 hover:bg-slate-100"
-                  aria-label="Cerrar"
-                >
-                  <X />
-                </button>
-              </div>
-
-              <div className="p-5">
-                {(payTarget.kind === 'table' ? tableOrders(payTarget.table) : [payTarget.order]).map(
-                  (order) => (
-                    <div key={order.id} className="mb-3 rounded-2xl border border-slate-200 p-4">
-                      <div className="flex justify-between gap-3">
-                        <span className="font-bold">Pedido #{getOrderDisplayNumber(order)}</span>
-                        <span
-                          className={`rounded-full px-2 py-1 text-xs font-bold ${
-                            order.status === 'finished'
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-amber-100 text-amber-700'
-                          }`}
-                        >
-                          {order.status === 'finished' ? 'Terminado' : 'En curso'}
-                        </span>
-                      </div>
-                      <div className="mt-3 space-y-1">
-                        {order.items.map((item, index) => (
-                          <div
-                            key={`${order.id}-${index}`}
-                            className="flex justify-between gap-3 text-sm"
-                          >
-                            <span>
-                              {item.quantity}× {item.name}
-                            </span>
-                            <span className="font-semibold">
-                              {money(amount(item.price) * item.quantity)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                      <div className="mt-3 flex justify-between border-t pt-3 font-bold">
-                        <span>Total pedido</span>
-                        <span>{money(amount(order.total))}</span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void handleCancelOrder(order)}
-                        disabled={cancelingId === order.id}
-                        className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-50 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-100 disabled:opacity-50"
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        {cancelingId === order.id ? 'Cancelando…' : 'Cancelar pedido'}
-                      </button>
-                    </div>
-                  ),
-                )}
-
-                <div className="mt-5 border-t pt-5">
-                  <p className="mb-2 text-sm font-semibold text-slate-600">Medio de pago</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {PAYMENT_METHODS.map((method) => {
-                      const Icon = method === 'card' ? CreditCard : method === 'cash' ? Banknote : Receipt;
-                      return (
-                        <button
-                          key={method}
-                          type="button"
-                          onClick={() => setPayMethod(method)}
-                          aria-pressed={payMethod === method}
-                          className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold ${
-                            payMethod === method
-                              ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
-                              : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" />
-                          {PAYMENT_METHOD_LABELS[method]}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {!session && (
-                  <p className="mt-3 text-xs text-amber-600">
-                    No hay caja abierta: se abrirá automáticamente al confirmar el cobro.
-                  </p>
-                )}
-                {payError && <p className="mt-3 text-sm text-rose-600">{payError}</p>}
-
-                <div className="mt-5 flex items-center justify-between border-t pt-5">
-                  <span className="text-lg font-bold">Total a cobrar</span>
-                  <span className="text-2xl font-black text-emerald-700">
-                    {money(targetTotal(payTarget))}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void confirmPayment()}
-                  disabled={paying || targetTotal(payTarget) <= 0}
-                  className="mt-4 w-full rounded-xl bg-emerald-600 py-3.5 font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                >
-                  {paying
-                    ? 'Registrando cobro…'
-                    : payTarget.kind === 'table'
-                      ? 'Confirmar cobro y liberar mesa'
-                      : 'Confirmar cobro'}
-                </button>
-              </div>
-            </div>
-          </div>
+        {paymentDialogTarget && (
+          <PaymentDialog
+            key={
+              paymentDialogTarget.kind === 'table'
+                ? `table-${paymentDialogTarget.tableId}`
+                : `order-${paymentDialogTarget.orderId}`
+            }
+            target={paymentDialogTarget}
+            money={money}
+            sessionOpen={Boolean(session)}
+            onClose={() => setPayTarget(null)}
+            onCompleted={(notice) => void handlePaymentCompleted(notice)}
+            onCancelOrder={handleCancelOrder}
+            onCancelItem={handleCancelItem}
+          />
         )}
 
         {cancelTarget && (

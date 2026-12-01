@@ -1,5 +1,8 @@
-import { getSql, withTransaction } from '@/lib/db';
+import { getSql, withTransaction, type Sql } from '@/lib/db';
 import { normalizeTone } from '@/lib/menu-tags';
+import { parseOptionGroups, type MenuOptionGroup } from '@/lib/menu-options';
+import { parseMenuSchedule, type MenuSchedule } from '@/lib/menu-schedule';
+import type { OrderItem } from '@/types/order';
 
 export type MenuCategoryKind = 'food' | 'drink';
 
@@ -25,6 +28,9 @@ export interface MenuItem {
   ingredients?: string;
   tags: string[];
   featured: boolean;
+  optionGroups: MenuOptionGroup[];
+  stock: number | null;
+  schedule: MenuSchedule | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,6 +54,9 @@ export interface MenuItemInput {
   ingredients?: string;
   tags?: string[];
   featured?: boolean;
+  optionGroups?: MenuOptionGroup[];
+  stock?: number | null;
+  schedule?: MenuSchedule | null;
 }
 
 type CategoryRow = {
@@ -72,6 +81,9 @@ type ItemRow = {
   ingredients: string | null;
   tags: string | null;
   featured: boolean | null;
+  option_groups: unknown;
+  stock: number | null;
+  schedule: unknown;
   created_at: string;
   updated_at: string;
 };
@@ -120,6 +132,9 @@ function mapRowToItem(row: ItemRow): MenuItem {
     ingredients: row.ingredients ?? undefined,
     tags: parseTags(row.tags),
     featured: Boolean(row.featured),
+    optionGroups: parseOptionGroups(row.option_groups),
+    stock: row.stock === null || row.stock === undefined ? null : Number(row.stock),
+    schedule: parseMenuSchedule(row.schedule),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -134,6 +149,13 @@ function mapRowToTag(row: TagRow): MenuCustomTag {
     tone: normalizeTone(row.tone),
     createdAt: row.created_at,
   };
+}
+
+export class InsufficientStockError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InsufficientStockError';
+  }
 }
 
 class MenuStore {
@@ -152,7 +174,10 @@ class MenuStore {
           ADD COLUMN IF NOT EXISTS description TEXT,
           ADD COLUMN IF NOT EXISTS ingredients TEXT,
           ADD COLUMN IF NOT EXISTS tags TEXT,
-          ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false
+          ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false,
+          ADD COLUMN IF NOT EXISTS option_groups JSONB NOT NULL DEFAULT '[]'::jsonb,
+          ADD COLUMN IF NOT EXISTS stock INTEGER,
+          ADD COLUMN IF NOT EXISTS schedule JSONB
         `;
         await sql`
           CREATE TABLE IF NOT EXISTS menu_tags (
@@ -312,13 +337,21 @@ class MenuStore {
     const now = new Date().toISOString();
     const available = data.available ?? true;
     const tags = Array.isArray(data.tags) ? data.tags : [];
+    const optionGroups = parseOptionGroups(data.optionGroups);
+    const stock = data.stock === undefined ? null : data.stock;
+    const schedule = parseMenuSchedule(data.schedule);
 
     await sql`
-      INSERT INTO menu_items (id, user_id, name, price, category_id, available, image_url, description, ingredients, tags, featured, created_at, updated_at)
+      INSERT INTO menu_items (
+        id, user_id, name, price, category_id, available, image_url, description,
+        ingredients, tags, featured, option_groups, stock, schedule, created_at, updated_at
+      )
       VALUES (
         ${id}, ${userId}, ${data.name}, ${data.price}, ${data.categoryId}, ${available},
         ${data.imageUrl ?? null}, ${data.description ?? null}, ${data.ingredients ?? null},
-        ${JSON.stringify(tags)}, ${data.featured ?? false}, ${now}, ${now}
+        ${JSON.stringify(tags)}, ${data.featured ?? false},
+        ${JSON.stringify(optionGroups)}::jsonb, ${stock},
+        ${schedule ? JSON.stringify(schedule) : null}::jsonb, ${now}, ${now}
       )
     `;
 
@@ -331,8 +364,12 @@ class MenuStore {
       available,
       imageUrl: data.imageUrl,
       description: data.description,
+      ingredients: data.ingredients,
       tags,
       featured: data.featured ?? false,
+      optionGroups,
+      stock,
+      schedule,
       createdAt: now,
       updatedAt: now,
     };
@@ -351,6 +388,20 @@ class MenuStore {
     
     const current = existing[0] as ItemRow;
     const nextTags = data.tags !== undefined ? data.tags : parseTags(current.tags);
+    const nextGroups =
+      data.optionGroups !== undefined
+        ? parseOptionGroups(data.optionGroups)
+        : parseOptionGroups(current.option_groups);
+    const nextStock =
+      data.stock !== undefined
+        ? data.stock
+        : current.stock === null || current.stock === undefined
+          ? null
+          : Number(current.stock);
+    const nextSchedule =
+      data.schedule !== undefined
+        ? parseMenuSchedule(data.schedule)
+        : parseMenuSchedule(current.schedule);
 
     await sql`
       UPDATE menu_items 
@@ -363,6 +414,9 @@ class MenuStore {
           ingredients = ${data.ingredients !== undefined ? data.ingredients : current.ingredients},
           tags = ${JSON.stringify(nextTags)},
           featured = ${data.featured !== undefined ? data.featured : Boolean(current.featured)},
+          option_groups = ${JSON.stringify(nextGroups)}::jsonb,
+          stock = ${nextStock},
+          schedule = ${nextSchedule ? JSON.stringify(nextSchedule) : null}::jsonb,
           updated_at = ${now}
       WHERE id = ${id} AND user_id = ${userId}
     `;
@@ -438,6 +492,60 @@ class MenuStore {
     }
 
     return true;
+  }
+
+  /* Descuenta stock de los productos que lo controlan. Cada actualización es
+     condicional: si otro pedido se adelantó, no se puede vender de más. */
+  async reserveStock(userId: string, items: OrderItem[], db?: Sql): Promise<void> {
+    const sql = db ?? getSql();
+    const quantities = new Map<string, { quantity: number; name: string }>();
+    for (const item of items) {
+      if (!item.menuItemId) continue;
+      const current = quantities.get(item.menuItemId);
+      quantities.set(item.menuItemId, {
+        quantity: (current?.quantity ?? 0) + item.quantity,
+        name: item.name,
+      });
+    }
+
+    for (const [menuItemId, entry] of quantities) {
+      const updated = await sql`
+        UPDATE menu_items
+        SET stock = stock - ${entry.quantity}, updated_at = NOW()
+        WHERE id = ${menuItemId}
+          AND user_id = ${userId}
+          AND stock IS NOT NULL
+          AND stock >= ${entry.quantity}
+        RETURNING stock
+      `;
+      if (updated.length > 0) continue;
+
+      const current = await sql`
+        SELECT stock FROM menu_items WHERE id = ${menuItemId} AND user_id = ${userId}
+      `;
+      const stock = (current[0] as { stock: number | null } | undefined)?.stock;
+      if (stock !== null && stock !== undefined) {
+        throw new InsufficientStockError(`No hay stock suficiente de ${entry.name}`);
+      }
+    }
+  }
+
+  /* Repone stock cuando un pedido se cancela (sin afectar productos sin control). */
+  async restoreStock(userId: string, items: OrderItem[], db?: Sql): Promise<void> {
+    const sql = db ?? getSql();
+    const quantities = new Map<string, number>();
+    for (const item of items) {
+      if (!item.menuItemId) continue;
+      quantities.set(item.menuItemId, (quantities.get(item.menuItemId) ?? 0) + item.quantity);
+    }
+
+    for (const [menuItemId, quantity] of quantities) {
+      await sql`
+        UPDATE menu_items
+        SET stock = stock + ${quantity}, updated_at = NOW()
+        WHERE id = ${menuItemId} AND user_id = ${userId} AND stock IS NOT NULL
+      `;
+    }
   }
 }
 

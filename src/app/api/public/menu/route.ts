@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { unstable_cache } from 'next/cache';
-import { menuStore } from '@/lib/menu-store';
+import { menuStore, InsufficientStockError } from '@/lib/menu-store';
 import { brandingStore } from '@/lib/branding-store';
 import { DEFAULT_MENU_THEME } from '@/lib/menu-theme';
 import { normalizeMenuStyle } from '@/lib/menu-style';
 import { tableStore } from '@/lib/table-store';
 import { zoneStore } from '@/lib/zone-store';
 import { resolvePublicTable } from '@/lib/public-table';
+import { withTransaction } from '@/lib/db';
 import { orderStore } from '@/lib/store';
 import { resolveOrderItems } from '@/lib/pricing';
 import { checkRateLimit } from '@/lib/rate-limit';
@@ -14,6 +15,9 @@ import { publicMenuTag, revalidatePublicMenu } from '@/lib/menu-cache';
 import { revalidateStats } from '@/lib/stats-cache';
 import { verifyTableToken } from '@/lib/table-token';
 import { logError } from '@/lib/log';
+import { DEFAULT_TIMEZONE } from '@/lib/locale';
+import { isWithinSchedule } from '@/lib/menu-schedule';
+import { normalizeVendorCredit } from '@/lib/vendor-credit';
 
 function restaurantId(request: NextRequest) {
   return new URL(request.url).searchParams.get('restaurant');
@@ -33,19 +37,35 @@ const loadPublicMenu = (userId: string) =>
         zoneStore.getByUserId(userId).catch(() => []),
       ]);
 
+      const timezone = branding?.timezone ?? DEFAULT_TIMEZONE;
+      const now = new Date();
       const availableItems = items
         .filter((item) => item.available)
-        .map((item) => ({
-          ...item,
-          price: Number(item.price) || 0,
-          /* La foto se sirve aparte con cache inmutable para mantener liviano el JSON. */
-          imageUrl: item.imageUrl
-            ? `/api/public/menu/image/${item.id}?v=${encodeURIComponent(item.updatedAt)}&restaurant=${encodeURIComponent(userId)}`
-            : undefined,
-        }));
+        .map((item) => {
+          const inSchedule = isWithinSchedule(item.schedule, now, timezone);
+          const hasStock = item.stock === null || item.stock > 0;
+          return {
+            ...item,
+            price: Number(item.price) || 0,
+            /* Las fotos en S3/R2 van directo a la CDN; las data URLs viejas
+               siguen pasando por la ruta pública con cache inmutable. */
+            imageUrl: item.imageUrl
+              ? /^https?:\/\//i.test(item.imageUrl)
+                ? item.imageUrl
+                : `/api/public/menu/image/${item.id}?v=${encodeURIComponent(item.updatedAt)}&restaurant=${encodeURIComponent(userId)}`
+              : undefined,
+            orderable: inSchedule && hasStock,
+            unavailableReason: !hasStock
+              ? 'Agotado'
+              : !inSchedule
+                ? 'No disponible ahora'
+                : undefined,
+          };
+        });
 
       /* Los más pedidos: prioriza órdenes nuevas (por id), con fallback por nombre. */
       const popularItems = availableItems
+        .filter((item) => item.orderable)
         .map((item) => ({
           id: item.id,
           count:
@@ -70,6 +90,11 @@ const loadPublicMenu = (userId: string) =>
         items: availableItems,
         tags,
         popularItems,
+        vendorCredit: normalizeVendorCredit({
+          enabled: (process.env.SHOW_VENDOR_CREDIT ?? 'true').toLowerCase() !== 'false',
+          name: process.env.VENDOR_NAME || 'Lumen',
+          url: process.env.VENDOR_URL || '',
+        }),
         tables: tables.map((table) => ({
           id: table.id,
           number: Number(table.number),
@@ -172,39 +197,64 @@ export async function POST(request: NextRequest) {
     /* Precios y total SIEMPRE desde la base: se ignora lo que manda el cliente. */
     const menuItems = await menuStore.getItems(userId);
     const categories = await menuStore.getCategories(userId);
+    const branding = await brandingStore.getByUserId(userId).catch(() => null);
+    const timezone = branding?.timezone ?? DEFAULT_TIMEZONE;
     const categoryKinds = new Map(categories.map((c) => [c.id, c.kind] as const));
-    const resolved = resolveOrderItems(menuItems, body.items, { strict: true, categoryKinds });
+    const resolved = resolveOrderItems(menuItems, body.items, {
+      strict: true,
+      categoryKinds,
+      timezone,
+    });
     if (!resolved.ok) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
 
     if (table.status === 'available' || table.status === 'paid') {
-      await orderStore.closeTableAccount(userId, table.number, table.zone, {
-        tableId: table.id,
+      /* Mesa liberada pero con cuentas impagas: no las pisamos ni las damos
+         por cobradas en silencio. Pedimos intervención del personal. */
+      const hasOpen = await orderStore.hasOpenOrders(userId, {
+        id: table.id,
+        number: table.number,
+        zone: table.zone,
       });
+      if (hasOpen) {
+        return NextResponse.json(
+          { error: 'La mesa tiene una cuenta abierta. Llamá al personal.' },
+          { status: 409 },
+        );
+      }
     }
 
     let order;
     try {
-      order = await orderStore.create({
-        userId,
-        customerName:
-          typeof body.customerName === 'string' && body.customerName.trim()
-            ? body.customerName.trim().slice(0, 100)
-            : `Cliente mesa ${tableNumber}`,
-        tableNumber,
-        tableId: table.id,
-        clientOrderId,
-        zone: table.zone,
-        source: 'qr-menu',
-        notes:
-          typeof body.notes === 'string' && body.notes.trim()
-            ? body.notes.trim().slice(0, 300)
-            : undefined,
-        items: resolved.items,
-        total: resolved.total,
+      order = await withTransaction(async (sql) => {
+        await menuStore.reserveStock(userId, resolved.items, sql);
+        return orderStore.create(
+          {
+            userId,
+            customerName:
+              typeof body.customerName === 'string' && body.customerName.trim()
+                ? body.customerName.trim().slice(0, 100)
+                : `Cliente mesa ${tableNumber}`,
+            tableNumber,
+            tableId: table.id,
+            clientOrderId,
+            zone: table.zone,
+            source: 'qr-menu',
+            notes:
+              typeof body.notes === 'string' && body.notes.trim()
+                ? body.notes.trim().slice(0, 300)
+                : undefined,
+            items: resolved.items,
+            total: resolved.total,
+          },
+          sql,
+        );
       });
     } catch (error) {
+      if (error instanceof InsufficientStockError) {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
       /* Otra pestaña/retry ganó la carrera: devolvemos el pedido existente. */
       if (clientOrderId && (error as { code?: string })?.code === '23505') {
         const existing = await orderStore.getByClientOrderId(userId, clientOrderId);

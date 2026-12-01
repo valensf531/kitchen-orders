@@ -18,6 +18,7 @@ import {
   normalizeCurrencySymbol,
 } from '@/lib/locale';
 import { logError } from '@/lib/log';
+import { deleteStoredImage, resolveBrandingLogo } from '@/lib/storage';
 
 /* Marca del restaurante (nombre + logo para tarjetas QR y menú público).
    GET lo leen admin y vendedor; PUT solo admin. */
@@ -68,12 +69,28 @@ export async function PUT(request: NextRequest) {
       typeof body.name === 'string'
         ? body.name.trim().slice(0, MAX_BRANDING_NAME)
         : existing?.name ?? '';
-    const logoUrl =
-      body.logoUrl === undefined
-        ? existing?.logoUrl ?? null
-        : body.logoUrl === null || body.logoUrl === ''
-          ? null
-          : String(body.logoUrl);
+    let logoUrl: string | null;
+    if (body.logoUrl === undefined) {
+      logoUrl = existing?.logoUrl ?? null;
+    } else if (body.logoUrl === null || body.logoUrl === '') {
+      logoUrl = null;
+    } else if (typeof body.logoUrl === 'string') {
+      try {
+        logoUrl = await resolveBrandingLogo(admin.restaurantId, body.logoUrl);
+      } catch (error) {
+        return NextResponse.json(
+          {
+            error:
+              error instanceof Error
+                ? error.message
+                : 'No se pudo procesar el logo.',
+          },
+          { status: 400 },
+        );
+      }
+    } else {
+      return NextResponse.json({ error: 'Logo inválido' }, { status: 400 });
+    }
 
     let menuStyle = existing?.menuStyle ?? DEFAULT_MENU_STYLE;
     if (body.menuStyle !== undefined) {
@@ -143,6 +160,9 @@ export async function PUT(request: NextRequest) {
       currencyCode,
       currencySymbol,
     });
+    if (existing?.logoUrl && existing.logoUrl !== logoUrl) {
+      await deleteStoredImage(existing.logoUrl);
+    }
     revalidatePublicMenu(admin.restaurantId);
     revalidateStats(admin.restaurantId);
     return NextResponse.json({ branding });

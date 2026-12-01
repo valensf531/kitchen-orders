@@ -16,6 +16,8 @@ export interface StatsExportInput {
     collected: number;
     pending: number;
     averageTicket: number;
+    discounts: number;
+    tips: number;
   };
   products: { name: string; categoryName: string; units: number; revenue: number }[];
   categories: { name: string; units: number; revenue: number }[];
@@ -91,6 +93,8 @@ export async function downloadStatsXlsx(input: StatsExportInput, filename: strin
         ['Cancelaciones', input.summary.canceled],
         ['Ventas', money(input.summary.revenue)],
         ['Cobrado', money(input.summary.collected)],
+        ['Descuentos', money(input.summary.discounts)],
+        ['Propinas', money(input.summary.tips)],
         ['Pendiente de cobro', money(input.summary.pending)],
         ['Diferencia ventas - cobros', money(input.summary.revenue - input.summary.collected)],
         ['Ticket promedio', money(input.summary.averageTicket)],

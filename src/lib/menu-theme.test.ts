@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_MENU_THEME,
   MENU_THEME_PRESETS,
+  contrastRatio,
   getContrastColor,
   isHexColor,
   mixHex,
@@ -91,6 +92,12 @@ describe('color helpers', () => {
   it('elige texto claro u oscuro según el contraste', () => {
     expect(getContrastColor('#0f766e')).toBe('#ffffff');
     expect(getContrastColor('#f59e0b')).toBe('#111827');
+  });
+
+  it('calcula la relación de contraste WCAG', () => {
+    expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 5);
+    expect(contrastRatio('#ffffff', '#ffffff')).toBeCloseTo(1, 5);
+    expect(contrastRatio(DEFAULT_MENU_THEME.text, DEFAULT_MENU_THEME.background)).toBeGreaterThan(4.5);
   });
 
   it('genera variables CSS para el tema', () => {

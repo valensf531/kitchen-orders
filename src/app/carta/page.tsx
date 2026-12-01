@@ -10,13 +10,13 @@ export const metadata: Metadata = {
     title: 'Nuestra carta 🍽️',
     description: 'Platos, precios y fotos.',
     type: 'website',
-    images: ['/logo.png'],
+    images: ['/api/public/branding/icon'],
   },
   twitter: {
     card: 'summary',
     title: 'Nuestra carta 🍽️',
     description: 'Platos, precios y fotos.',
-    images: ['/logo.png'],
+    images: ['/api/public/branding/icon'],
   },
 };
 

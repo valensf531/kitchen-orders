@@ -2,8 +2,8 @@ import type { NextConfig } from "next";
 
 /* CSP pragmático para Next App Router sin nonces: bloquea scripts/objetos
    externos, marcos y formularios cruzados. En dev se suma 'unsafe-eval' y
-   ws:/wss: para el HMR de Turbopack. Las fotos/QR (data:, blob:,
-   api.qrserver.com) quedan permitidas solo como imagen. */
+   ws:/wss: para el HMR de Turbopack. Las imágenes admiten https: porque el
+   bucket S3/R2 de cada cliente se configura por entorno y no en build. */
 function contentSecurityPolicy(isDev: boolean): string {
   const scriptSrc = isDev ? "'self' 'unsafe-inline' 'unsafe-eval'" : "'self' 'unsafe-inline'";
   const connectSrc = isDev ? "'self' ws: wss:" : "'self'";
@@ -11,7 +11,7 @@ function contentSecurityPolicy(isDev: boolean): string {
     "default-src 'self'",
     `script-src ${scriptSrc}`,
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' data: blob: https://api.qrserver.com",
+    "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
     `connect-src ${connectSrc}`,
     "form-action 'self'",

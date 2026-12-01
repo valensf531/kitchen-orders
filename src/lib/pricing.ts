@@ -1,4 +1,6 @@
 import type { OrderItem } from '@/types/order';
+import { validateOptionSelections, type MenuOptionGroup } from '@/lib/menu-options';
+import { isWithinSchedule, type MenuSchedule } from '@/lib/menu-schedule';
 
 /* Vista mínima del item de menú que necesita el resolvedor de precios. */
 export interface PricedMenuItem {
@@ -7,6 +9,9 @@ export interface PricedMenuItem {
   price: number | string;
   available: boolean;
   categoryId?: string;
+  optionGroups?: MenuOptionGroup[];
+  stock?: number | null;
+  schedule?: MenuSchedule | null;
 }
 
 export type ResolveOrderItemsResult =
@@ -34,6 +39,9 @@ export function resolveOrderItems(
     /* kind por categoryId ('drink' para bebidas): la cocina lo usa para el
        checkbox de entrega. Sin mapa, el item queda sin categoría. */
     categoryKinds?: Map<string, 'food' | 'drink'>;
+    /* Zona horaria del restaurante para validar disponibilidad por horario. */
+    timezone?: string;
+    now?: Date;
   },
 ): ResolveOrderItemsResult {
   if (!Array.isArray(incoming) || incoming.length === 0) {
@@ -63,6 +71,7 @@ export function resolveOrderItems(
       quantity?: unknown;
       price?: unknown;
       notes?: unknown;
+      options?: unknown;
     };
 
     const quantity = Math.min(MAX_QUANTITY, Math.max(1, Number(raw.quantity) || 1));
@@ -80,7 +89,22 @@ export function resolveOrderItems(
       if (!menuItem.available) {
         return { ok: false, error: `${menuItem.name} no está disponible ahora` };
       }
-      const price = Number(menuItem.price) || 0;
+      if (menuItem.stock !== undefined && menuItem.stock !== null && menuItem.stock <= 0) {
+        return { ok: false, error: `${menuItem.name} está agotado` };
+      }
+      if (
+        options.timezone &&
+        !isWithinSchedule(menuItem.schedule ?? null, options.now ?? new Date(), options.timezone)
+      ) {
+        return { ok: false, error: `${menuItem.name} no está disponible ahora` };
+      }
+
+      const basePrice = Number(menuItem.price) || 0;
+      const selection = validateOptionSelections(menuItem.optionGroups ?? [], raw.options);
+      if (!selection.ok) {
+        return { ok: false, error: `${menuItem.name}: ${selection.error}` };
+      }
+      const price = Math.round((basePrice + selection.totalDelta) * 100) / 100;
       const kind =
         (menuItem.categoryId && options.categoryKinds?.get(menuItem.categoryId)) ?? undefined;
       items.push({
@@ -90,6 +114,9 @@ export function resolveOrderItems(
         notes,
         menuItemId: menuItem.id,
         ...(kind ? { category: kind } : {}),
+        ...(selection.modifiers.length > 0
+          ? { basePrice, modifiers: selection.modifiers }
+          : {}),
       });
       total += price * quantity;
       continue;

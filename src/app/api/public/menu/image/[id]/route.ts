@@ -26,9 +26,11 @@ export async function GET(
       return new NextResponse('Not found', { status: 404 });
     }
 
-    /* Fotos históricas guardadas como URL externa. */
+    /* Fotos históricas guardadas como URL externa (S3/R2 u otra CDN). */
     if (/^https?:\/\//i.test(image)) {
-      return NextResponse.redirect(image);
+      return NextResponse.redirect(image, {
+        headers: { 'Cache-Control': IMMUTABLE_CACHE },
+      });
     }
 
     if (image.startsWith('data:')) {

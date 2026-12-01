@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink, Store } from 'lucide-react';
+import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink, Store, SlidersHorizontal, CalendarClock, Search, RefreshCw, Link2 } from 'lucide-react';
 import { Zone } from '@/types/table';
 import { normalizeMenuStyle, type MenuStyle } from '@/lib/menu-style';
 import {
@@ -15,6 +15,8 @@ import {
   MAX_CUSTOM_THEME_NAME,
   MENU_THEME_PRESETS,
   THEME_KEYS,
+  contrastRatio,
+  isHexColor,
   normalizeMenuTheme,
   sameMenuTheme,
   themeStyle,
@@ -23,6 +25,15 @@ import {
 } from '@/lib/menu-theme';
 import { TableCardPreview } from './TableCardPreview';
 import { ConfirmDialog } from './ConfirmDialog';
+import { updateInstanceBranding } from '@/hooks/use-instance-branding';
+import {
+  validateOptionGroups,
+  type MenuOptionGroup,
+} from '@/lib/menu-options';
+import {
+  scheduleLabel,
+  type MenuSchedule,
+} from '@/lib/menu-schedule';
 import {
   buildTableMenuUrl,
   buildTableCardPNG,
@@ -59,9 +70,12 @@ interface MenuItem {
   ingredients?: string;
   tags: string[];
   featured: boolean;
+  optionGroups?: MenuOptionGroup[];
+  stock?: number | null;
+  schedule?: MenuSchedule | null;
 }
 
-type ConfigTab =
+export type ConfigTab =
   | 'brand'
   | 'zones'
   | 'menu'
@@ -78,6 +92,13 @@ interface ConfigTabDef {
   hint: string;
 }
 
+interface SettingsTable {
+  id: string;
+  number: number;
+  zone: string;
+  publicToken?: string;
+}
+
 /* Agrupación del menú de Configuración: restaurante, operación y cuenta.
    Las opciones nuevas (Marca, Mi cuenta) dejan de estar mezcladas con QRs. */
 const CONFIG_GROUPS: { label: string; tabs: ConfigTabDef[] }[] = [
@@ -87,14 +108,14 @@ const CONFIG_GROUPS: { label: string; tabs: ConfigTabDef[] }[] = [
       { id: 'brand', label: 'Marca', icon: Store, hint: 'Nombre, logo, moneda y zona horaria.' },
       { id: 'zones', label: 'Local', icon: MapPin, hint: 'Zonas del salón y sus mesas.' },
       { id: 'menu', label: 'Menú', icon: UtensilsCrossed, hint: 'Categorías y productos de la carta.' },
-      { id: 'appearance', label: 'Apariencia', icon: Palette, hint: 'Estilo y colores de la carta pública.' },
+      { id: 'appearance', label: 'Apariencia', icon: Palette, hint: 'Estilo y colores del menú y la carta.' },
       { id: 'tags', label: 'Etiquetas', icon: Tags, hint: 'Sellos para destacar productos.' },
     ],
   },
   {
     label: 'Operación',
     tabs: [
-      { id: 'qrs', label: 'QRs', icon: QrCode, hint: 'Links y tarjetas para mesas y redes.' },
+      { id: 'qrs', label: 'QRs', icon: QrCode, hint: 'Carta pública y QR de cada mesa.' },
       { id: 'staff', label: 'Personal', icon: Users, hint: 'Vendedores y cocineros.' },
     ],
   },
@@ -116,6 +137,23 @@ const THEME_COLOR_FIELDS: { key: keyof MenuTheme; label: string }[] = [
   { key: 'text', label: 'Texto' },
 ];
 
+const SCHEDULE_DAYS = [
+  { value: 1, label: 'Lun' },
+  { value: 2, label: 'Mar' },
+  { value: 3, label: 'Mié' },
+  { value: 4, label: 'Jue' },
+  { value: 5, label: 'Vie' },
+  { value: 6, label: 'Sáb' },
+  { value: 0, label: 'Dom' },
+];
+
+function makeOptionId(prefix: string): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 function readCustomTheme(value: unknown): CustomMenuTheme | null {
   if (!value || typeof value !== 'object') return null;
   const record = value as { name?: unknown; theme?: unknown };
@@ -132,6 +170,72 @@ function SectionHeader({ title, hint, action }: { title: string; hint: string; a
         <p className="text-xs text-slate-500 mt-0.5">{hint}</p>
       </div>
       {action}
+    </div>
+  );
+}
+
+/* Búsqueda tolerante a tildes: "cafe" encuentra "Café". */
+function normalizeSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('es');
+}
+
+/* Color del tema con selector nativo y hex editable. */
+function ThemeColorField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const commit = () => {
+    const next = draft.trim();
+    if (!isHexColor(next)) {
+      setDraft(value);
+      return;
+    }
+    const normalized = next.toLowerCase();
+    setDraft(normalized);
+    if (normalized !== value) onChange(normalized);
+  };
+
+  return (
+    <div className="block">
+      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
+      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 focus-within:border-teal-400">
+        <input
+          type="color"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-label={`Elegir color ${label}`}
+          className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
+        />
+        <input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={commit}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              commit();
+            }
+          }}
+          aria-label={`Código hex ${label}`}
+          maxLength={7}
+          spellCheck={false}
+          className="w-20 bg-transparent font-mono text-[11px] uppercase text-slate-500 outline-none"
+        />
+      </div>
     </div>
   );
 }
@@ -193,8 +297,12 @@ function compressImageToDataUrl(file: File, maxSize = 1024, quality = 0.82): Pro
   });
 }
 
-export function SettingsPage() {
-  const [activeTab, setActiveTab] = useState<ConfigTab>('brand');
+export function SettingsPage({
+  initialTab = 'brand',
+}: {
+  initialTab?: ConfigTab;
+} = {}) {
+  const [activeTab, setActiveTab] = useState<ConfigTab>(initialTab);
   const [zones, setZones] = useState<Zone[]>([]);
   const [categories, setCategories] = useState<MenuCategory[]>([]);
   const [menuItems, setMenuItems] = useState<MenuItem[]>([]);
@@ -281,14 +389,20 @@ export function SettingsPage() {
   const [menuThemeError, setMenuThemeError] = useState('');
   const [menuThemeNotice, setMenuThemeNotice] = useState('');
 
-  /* Mesas + tarjeta seleccionada para previsualizar/descargar. */
-  const [tables, setTables] = useState<{ id: string; number: number; zone: string; publicToken?: string }[]>([]);
+  /* Mesas y QR de la pestaña QRs. */
+  const [tables, setTables] = useState<SettingsTable[]>([]);
   const [loadingTables, setLoadingTables] = useState(false);
-  const [cardZone, setCardZone] = useState('');
-  const [cardTableId, setCardTableId] = useState('');
-  const [cardQr, setCardQr] = useState('');
   const [generatingCard, setGeneratingCard] = useState(false);
-  const [cardError, setCardError] = useState('');
+  const [tableQrs, setTableQrs] = useState<Record<string, string>>({});
+  const [tableQrsLoading, setTableQrsLoading] = useState(false);
+  const [tableQrsError, setTableQrsError] = useState('');
+  const [tableQrsRefresh, setTableQrsRefresh] = useState(0);
+  const [shareQr, setShareQr] = useState('');
+  const [shareQrLoading, setShareQrLoading] = useState(false);
+  const [qrPreviewTableId, setQrPreviewTableId] = useState<string | null>(null);
+  const [qrSearch, setQrSearch] = useState('');
+  const [qrZoneFilter, setQrZoneFilter] = useState('');
+  const [copiedQrKey, setCopiedQrKey] = useState<string | null>(null);
 
   const fetchBranding = async () => {
     try {
@@ -381,6 +495,11 @@ export function SettingsPage() {
       setCustomTheme(savedCustom);
       setCustomThemeName(savedCustom?.name ?? '');
       setCustomThemeDraft(savedCustom?.theme ?? normalizeMenuTheme(data.branding?.theme));
+      updateInstanceBranding({
+        name: data.branding?.name ?? '',
+        logoUrl: data.branding?.logoUrl ?? null,
+        themePrimary: normalizeMenuTheme(data.branding?.theme).primary,
+      });
       setBrandingNotice('Marca y configuración regional guardadas.');
     } catch {
       setBrandingError('Error de red. Intentá de nuevo.');
@@ -410,7 +529,7 @@ export function SettingsPage() {
       }
       setMenuStyle(normalizeMenuStyle(data?.branding?.menuStyle));
       setMenuTheme(normalizeMenuTheme(data?.branding?.theme));
-      setMenuStyleNotice('Estilo guardado. Ya se aplica en el menú público.');
+      setMenuStyleNotice('Estilo guardado. Ya se aplica en el menú de pedidos y en la carta pública.');
     } catch {
       setMenuStyle(previous);
       setMenuStyleError('Error de red. Revisá tu conexión e intentá de nuevo.');
@@ -465,7 +584,12 @@ export function SettingsPage() {
       }
       setMenuTheme(normalizeMenuTheme(data?.branding?.theme));
       setCustomTheme(readCustomTheme(data?.branding?.customTheme));
-      setMenuThemeNotice('Tema aplicado.');
+      updateInstanceBranding({
+        name: brandingName,
+        logoUrl: brandingLogo,
+        themePrimary: normalizeMenuTheme(data?.branding?.theme).primary,
+      });
+      setMenuThemeNotice('Tema aplicado al menú de pedidos y a la carta pública.');
     } catch {
       setMenuTheme(previous);
       setMenuThemeError('Error de red. Revisá tu conexión e intentá de nuevo.');
@@ -504,8 +628,13 @@ export function SettingsPage() {
       setCustomTheme(savedCustom);
       setCustomThemeName(savedCustom?.name ?? name);
       setCustomThemeDraft(savedCustom?.theme ?? theme);
+      updateInstanceBranding({
+        name: brandingName,
+        logoUrl: brandingLogo,
+        themePrimary: normalizeMenuTheme(data?.branding?.theme).primary,
+      });
       setCustomThemeEditorOpen(false);
-      setMenuThemeNotice(`Tema "${savedCustom?.name ?? name}" guardado y aplicado.`);
+      setMenuThemeNotice(`Tema "${savedCustom?.name ?? name}" guardado y aplicado en el menú y la carta.`);
     } catch {
       setMenuThemeError('Error de red. Revisá tu conexión e intentá de nuevo.');
     } finally {
@@ -517,6 +646,14 @@ export function SettingsPage() {
     sameMenuTheme(menuTheme, preset.theme),
   )?.id;
   const customThemeActive = customTheme ? sameMenuTheme(menuTheme, customTheme.theme) : false;
+  const themeContrastLow =
+    contrastRatio(menuTheme.text, menuTheme.background) < 4.5 ||
+    contrastRatio(menuTheme.text, menuTheme.surface) < 4.5 ||
+    contrastRatio(menuTheme.primary, menuTheme.surface) < 3;
+  const draftContrastLow =
+    contrastRatio(customThemeDraft.text, customThemeDraft.background) < 4.5 ||
+    contrastRatio(customThemeDraft.text, customThemeDraft.surface) < 4.5 ||
+    contrastRatio(customThemeDraft.primary, customThemeDraft.surface) < 3;
 
   const fetchStaff = async () => {
     setLoadingStaff(true);
@@ -757,6 +894,12 @@ export function SettingsPage() {
   const [newItemIngredients, setNewItemIngredients] = useState('');
   const [newItemTags, setNewItemTags] = useState<string[]>([]);
   const [newItemFeatured, setNewItemFeatured] = useState(false);
+  const [newItemStock, setNewItemStock] = useState('');
+  const [newItemScheduleEnabled, setNewItemScheduleEnabled] = useState(false);
+  const [newItemScheduleDays, setNewItemScheduleDays] = useState<number[]>([]);
+  const [newItemScheduleFrom, setNewItemScheduleFrom] = useState('');
+  const [newItemScheduleTo, setNewItemScheduleTo] = useState('');
+  const [newItemOptionGroups, setNewItemOptionGroups] = useState<MenuOptionGroup[]>([]);
   const [imageError, setImageError] = useState('');
 
   const [newTagLabel, setNewTagLabel] = useState('');
@@ -772,71 +915,136 @@ export function SettingsPage() {
     void fetchTables();
   }, [accessLoaded, isAdmin]);
 
-  /* QR de la tarjeta seleccionada (URL con restaurante + mesa). */
   useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  /* QR propio de cada mesa para la grilla de la pestaña QRs. */
+  useEffect(() => {
+    if (activeTab !== 'qrs') return;
+    if (!restaurantId || tables.length === 0) {
+      setTableQrs({});
+      setTableQrsLoading(false);
+      return;
+    }
     let active = true;
-    if (!restaurantId || !cardTableId) {
-      setCardQr('');
-      return;
-    }
-    const table = tables.find((t) => t.id === cardTableId);
-    if (!table) {
-      setCardQr('');
-      return;
-    }
-    if (!table.publicToken) {
-      setCardError('No se pudo firmar el QR. Recargá la página e intentá de nuevo.');
-      setGeneratingCard(false);
-      return;
-    }
-    setGeneratingCard(true);
-    setCardError('');
-    QRCode.toDataURL(
-      buildTableMenuUrl(publicOrigin, restaurantId, table.number, table.publicToken),
-      {
-        width: 520,
-        margin: 1,
-      },
+    setTableQrsLoading(true);
+    setTableQrsError('');
+    Promise.all(
+      tables.map(async (table) => {
+        if (!table.publicToken) return null;
+        try {
+          const dataUrl = await QRCode.toDataURL(
+            buildTableMenuUrl(publicOrigin, restaurantId, table.number, table.publicToken),
+            { width: 480, margin: 1, color: { dark: '#0f172a', light: '#ffffff' } },
+          );
+          return [table.id, dataUrl] as const;
+        } catch {
+          return null;
+        }
+      }),
     )
-      .then((url) => {
-        if (active) setCardQr(url);
-      })
-      .catch(() => {
-        if (active) setCardError('No se pudo generar el QR.');
+      .then((entries) => {
+        if (!active) return;
+        const next: Record<string, string> = {};
+        let failed = false;
+        for (const entry of entries) {
+          if (entry) next[entry[0]] = entry[1];
+          else failed = true;
+        }
+        setTableQrs(next);
+        if (failed) {
+          setTableQrsError('Algunos QR no se pudieron generar. Reintentá.');
+        }
       })
       .finally(() => {
-        if (active) setGeneratingCard(false);
+        if (active) setTableQrsLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [restaurantId, cardTableId, tables, publicOrigin]);
+  }, [activeTab, restaurantId, tables, publicOrigin, tableQrsRefresh]);
 
-  const selectedCardTable = tables.find((t) => t.id === cardTableId) ?? null;
-  const selectedZoneName =
-    zones.find((z) => z.slug === selectedCardTable?.zone)?.name ?? selectedCardTable?.zone ?? cardZone;
-
-  const handleDownloadCard = async () => {
-    if (!selectedCardTable || !cardQr) return;
-    try {
-      const png = await buildTableCardPNG(
-        { qrDataUrl: cardQr, zoneName: selectedZoneName, tableNumber: selectedCardTable.number },
-        { restaurantName: brandingName, logoUrl: brandingLogo },
-      );
-      downloadDataUrl(png, `mesa-${selectedCardTable.number}.png`);
-    } catch {
-      setCardError('No se pudo generar la imagen.');
+  /* QR de la carta pública, el link que se comparte en redes. */
+  useEffect(() => {
+    if (activeTab !== 'qrs' || !restaurantId) {
+      setShareQr('');
+      setShareQrLoading(false);
+      return;
     }
-  };
+    let active = true;
+    setShareQrLoading(true);
+    const url = `${publicOrigin}/carta?restaurant=${encodeURIComponent(restaurantId)}`;
+    QRCode.toDataURL(url, {
+      width: 360,
+      margin: 1,
+      color: { dark: '#0f172a', light: '#ffffff' },
+    })
+      .then((dataUrl) => {
+        if (active) setShareQr(dataUrl);
+      })
+      .catch(() => {
+        if (active) setShareQr('');
+      })
+      .finally(() => {
+        if (active) setShareQrLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab, restaurantId, publicOrigin]);
 
-  const handlePrintCard = () => {
-    if (!selectedCardTable || !cardQr) return;
-    openPrintWindow(
-      tableCardsPrintSheetHtml(
-        [{ qrDataUrl: cardQr, zoneName: selectedZoneName, tableNumber: selectedCardTable.number }],
-        { restaurantName: brandingName, logoUrl: brandingLogo },
-      ),
-    );
+  useEffect(() => {
+    if (!qrPreviewTableId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQrPreviewTableId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [qrPreviewTableId]);
+
+  const zoneNameOfTable = (table: SettingsTable) =>
+    zones.find((z) => z.slug === table.zone)?.name ?? table.zone;
+
+  const sortedTables = [...tables].sort(
+    (a, b) =>
+      zoneNameOfTable(a).localeCompare(zoneNameOfTable(b)) || a.number - b.number,
+  );
+
+  const qrZoneOptions = Array.from(new Set(tables.map((table) => table.zone)))
+    .map((slug) => ({
+      slug,
+      name: zones.find((zone) => zone.slug === slug)?.name ?? slug,
+      count: tables.filter((table) => table.zone === slug).length,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const qrSearchTerm = normalizeSearch(qrSearch.trim());
+  const visibleTables = sortedTables.filter((table) => {
+    if (qrZoneFilter && table.zone !== qrZoneFilter) return false;
+    if (!qrSearchTerm) return true;
+    return normalizeSearch(`mesa ${table.number} ${zoneNameOfTable(table)}`).includes(qrSearchTerm);
+  });
+
+  const qrPreviewTable = tables.find((table) => table.id === qrPreviewTableId) ?? null;
+  const qrPreviewQr = qrPreviewTable ? tableQrs[qrPreviewTable.id] ?? '' : '';
+  const qrPreviewZoneName = qrPreviewTable ? zoneNameOfTable(qrPreviewTable) : '';
+  const qrPreviewUrl =
+    qrPreviewTable?.publicToken && restaurantId
+      ? buildTableMenuUrl(publicOrigin, restaurantId, qrPreviewTable.number, qrPreviewTable.publicToken)
+      : '';
+
+  const copyQrLink = async (value: string, key: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedQrKey(key);
+      window.setTimeout(() => {
+        setCopiedQrKey((current) => (current === key ? null : current));
+      }, 1800);
+    } catch {
+      setTableQrsError('No se pudo copiar el link. Copialo manualmente.');
+    }
   };
 
   const handlePrintAll = async () => {
@@ -844,7 +1052,7 @@ export function SettingsPage() {
     setGeneratingCard(true);
     try {
       const cards: TableCardData[] = [];
-      for (const table of tables) {
+      for (const table of sortedTables) {
         if (!table.publicToken) {
           throw new Error('missing-token');
         }
@@ -855,15 +1063,47 @@ export function SettingsPage() {
             margin: 1,
           },
         );
-        const zoneName = zones.find((z) => z.slug === table.zone)?.name ?? table.zone;
-        cards.push({ qrDataUrl: qr, zoneName, tableNumber: table.number });
+        cards.push({ qrDataUrl: qr, zoneName: zoneNameOfTable(table), tableNumber: table.number });
       }
       openPrintWindow(tableCardsPrintSheetHtml(cards, { restaurantName: brandingName, logoUrl: brandingLogo }));
     } catch {
-      setCardError('No se pudieron generar las tarjetas.');
+      setTableQrsError('No se pudieron generar las tarjetas.');
     } finally {
       setGeneratingCard(false);
     }
+  };
+
+  const openTableQrPreview = (table: SettingsTable) => {
+    if (!table.publicToken) {
+      setTableQrsError('No se pudo firmar el QR de la mesa. Recargá la página.');
+      return;
+    }
+    setQrPreviewTableId(table.id);
+  };
+
+  const downloadTableQr = async (table: SettingsTable) => {
+    const qrDataUrl = tableQrs[table.id];
+    if (!qrDataUrl) return;
+    try {
+      const png = await buildTableCardPNG(
+        { qrDataUrl, zoneName: zoneNameOfTable(table), tableNumber: table.number },
+        { restaurantName: brandingName, logoUrl: brandingLogo },
+      );
+      downloadDataUrl(png, `mesa-${table.number}.png`);
+    } catch {
+      setTableQrsError('No se pudo generar la tarjeta.');
+    }
+  };
+
+  const printTableQr = (table: SettingsTable) => {
+    const qrDataUrl = tableQrs[table.id];
+    if (!qrDataUrl) return;
+    openPrintWindow(
+      tableCardsPrintSheetHtml(
+        [{ qrDataUrl, zoneName: zoneNameOfTable(table), tableNumber: table.number }],
+        { restaurantName: brandingName, logoUrl: brandingLogo },
+      ),
+    );
   };
 
   const loadZones = async () => {
@@ -1112,11 +1352,107 @@ export function SettingsPage() {
     }
   };
 
+  const addOptionGroup = () => {
+    setNewItemOptionGroups((prev) => [
+      ...prev,
+      {
+        id: makeOptionId('grp'),
+        name: 'Extras',
+        selection: 'multiple',
+        required: false,
+        maxSelections: 1,
+        options: [{ id: makeOptionId('opt'), name: '', priceDelta: 0 }],
+      },
+    ]);
+  };
+
+  const updateOptionGroup = (groupId: string, patch: Partial<MenuOptionGroup>) => {
+    setNewItemOptionGroups((prev) =>
+      prev.map((group) => (group.id === groupId ? { ...group, ...patch } : group)),
+    );
+  };
+
+  const removeOptionGroup = (groupId: string) => {
+    setNewItemOptionGroups((prev) => prev.filter((group) => group.id !== groupId));
+  };
+
+  const addOption = (groupId: string) => {
+    setNewItemOptionGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId) return group;
+        const options = [
+          ...group.options,
+          { id: makeOptionId('opt'), name: '', priceDelta: 0 },
+        ];
+        return {
+          ...group,
+          options,
+          maxSelections:
+            group.selection === 'multiple' ? options.length : group.maxSelections,
+        };
+      }),
+    );
+  };
+
+  const updateOption = (
+    groupId: string,
+    optionId: string,
+    patch: { name?: string; priceDelta?: number },
+  ) => {
+    setNewItemOptionGroups((prev) =>
+      prev.map((group) =>
+        group.id === groupId
+          ? {
+              ...group,
+              options: group.options.map((option) =>
+                option.id === optionId ? { ...option, ...patch } : option,
+              ),
+            }
+          : group,
+      ),
+    );
+  };
+
+  const removeOption = (groupId: string, optionId: string) => {
+    setNewItemOptionGroups((prev) =>
+      prev.map((group) => {
+        if (group.id !== groupId || group.options.length <= 1) return group;
+        const options = group.options.filter((option) => option.id !== optionId);
+        return {
+          ...group,
+          options,
+          maxSelections: Math.min(group.maxSelections, options.length),
+        };
+      }),
+    );
+  };
+
   const handleSaveItem = async () => {
     if (!newItemName.trim() || !newItemCategory || submittingItem) return;
     const price = Number(newItemPrice.replace(',', '.'));
     if (!Number.isFinite(price) || price <= 0) {
       setItemError('Ingresá un precio mayor a 0.');
+      return;
+    }
+    const stock =
+      newItemStock.trim() === '' ? null : Number(newItemStock);
+    if (stock !== null && (!Number.isInteger(stock) || stock < 0)) {
+      setItemError('El stock debe ser un número entero mayor o igual a 0.');
+      return;
+    }
+    if (newItemScheduleEnabled) {
+      if ((newItemScheduleFrom && !newItemScheduleTo) || (!newItemScheduleFrom && newItemScheduleTo)) {
+        setItemError('Completá la hora desde y hasta, o dejá ambas vacías.');
+        return;
+      }
+      if (newItemScheduleFrom && newItemScheduleFrom === newItemScheduleTo) {
+        setItemError('La hora desde y hasta no pueden ser iguales.');
+        return;
+      }
+    }
+    const optionError = validateOptionGroups(newItemOptionGroups);
+    if (optionError) {
+      setItemError(optionError);
       return;
     }
     setSubmittingItem(true);
@@ -1131,6 +1467,15 @@ export function SettingsPage() {
       ingredients: newItemIngredients.trim() || undefined,
       tags: newItemTags,
       featured: newItemFeatured,
+      stock,
+      optionGroups: newItemOptionGroups,
+      schedule: newItemScheduleEnabled
+        ? {
+            days: newItemScheduleDays,
+            from: newItemScheduleFrom || null,
+            to: newItemScheduleTo || null,
+          }
+        : null,
     };
 
     const resetItemForm = () => {
@@ -1144,6 +1489,12 @@ export function SettingsPage() {
       setNewItemIngredients('');
       setNewItemTags([]);
       setNewItemFeatured(false);
+      setNewItemStock('');
+      setNewItemScheduleEnabled(false);
+      setNewItemScheduleDays([]);
+      setNewItemScheduleFrom('');
+      setNewItemScheduleTo('');
+      setNewItemOptionGroups([]);
       setImageError('');
       setItemError('');
     };
@@ -2143,7 +2494,7 @@ export function SettingsPage() {
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <SectionHeader
                 title="Estilo del menú"
-                hint="Elegí cómo se muestran los productos en la carta pública."
+                hint="Elegí cómo se muestran los productos en el menú de pedidos y en la carta pública."
                 action={
                   savingMenuStyle ? (
                     <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
@@ -2247,7 +2598,7 @@ export function SettingsPage() {
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <SectionHeader
                 title="Tema de colores"
-                hint="Elegí un preset o creá tu propio tema para el menú moderno de cafetería."
+                hint="Elegí un preset o creá tu propio tema para el menú de pedidos y la carta pública."
                 action={
                   savingMenuTheme ? (
                     <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
@@ -2353,15 +2704,39 @@ export function SettingsPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-400">Los presets se aplican al instante.</p>
-                  <button
-                    type="button"
-                    onClick={openCustomThemeEditor}
-                    className="text-sm font-medium text-teal-700 hover:text-teal-800"
-                  >
-                    {customTheme ? 'Editar tema personalizado' : 'Crear tema personalizado'}
-                  </button>
+                  <p className="text-xs text-slate-400">
+                    Los cambios se aplican al instante en el menú y la carta.
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleApplyTheme(DEFAULT_MENU_THEME)}
+                      disabled={savingMenuTheme || sameMenuTheme(menuTheme, DEFAULT_MENU_THEME)}
+                      className="text-sm font-medium text-slate-500 hover:text-slate-800 disabled:opacity-40"
+                    >
+                      Restablecer
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openCustomThemeEditor}
+                      className="text-sm font-medium text-teal-700 hover:text-teal-800"
+                    >
+                      {customTheme ? 'Editar tema personalizado' : 'Crear tema personalizado'}
+                    </button>
+                  </div>
                 </div>
+
+                {menuThemeError && (
+                  <p role="alert" className="text-sm text-rose-600">{menuThemeError}</p>
+                )}
+                {menuThemeNotice && (
+                  <p role="status" className="text-sm text-emerald-600">{menuThemeNotice}</p>
+                )}
+                {themeContrastLow && !customThemeEditorOpen && (
+                  <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                    El texto o los colores principales tienen poco contraste. Probá tonos más oscuros o un fondo más claro.
+                  </p>
+                )}
 
                 {customThemeEditorOpen && (
                   <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
@@ -2425,25 +2800,19 @@ export function SettingsPage() {
                     </p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
                       {THEME_COLOR_FIELDS.map((field) => (
-                        <label key={field.key} className="block">
-                          <span className="mb-1 block text-xs font-semibold text-slate-600">
-                            {field.label}
-                          </span>
-                          <span className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5">
-                            <input
-                              type="color"
-                              value={customThemeDraft[field.key]}
-                              onChange={(event) => updateThemeColor(field.key, event.target.value)}
-                              aria-label={`Color ${field.label}`}
-                              className="h-7 w-8 cursor-pointer rounded border-0 bg-transparent p-0"
-                            />
-                            <span className="font-mono text-[11px] uppercase text-slate-500">
-                              {customThemeDraft[field.key]}
-                            </span>
-                          </span>
-                        </label>
+                        <ThemeColorField
+                          key={field.key}
+                          label={field.label}
+                          value={customThemeDraft[field.key]}
+                          onChange={(value) => updateThemeColor(field.key, value)}
+                        />
                       ))}
                     </div>
+                    {draftContrastLow && (
+                      <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                        El texto o los colores principales tienen poco contraste. Probá tonos más oscuros o un fondo más claro.
+                      </p>
+                    )}
                   </div>
 
                   <div className="rounded-xl border border-slate-200 p-3" style={themeStyle(customThemeDraft)}>
@@ -2468,7 +2837,7 @@ export function SettingsPage() {
                           <p className="text-xs text-[var(--menu-muted)]">Notas de cacao y avellana</p>
                         </div>
                         <span className="inline-flex items-center gap-2">
-                          <span className="text-sm font-black text-[var(--menu-text)]">$ 3.200</span>
+                          <span className="text-sm font-black text-[var(--menu-text)]">{currencySymbol} 3.200</span>
                           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--menu-primary)] text-[var(--menu-on-primary)]">
                             <Plus className="h-4 w-4" />
                           </span>
@@ -2479,23 +2848,45 @@ export function SettingsPage() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p className="text-xs text-slate-400">
-                    Los colores se aplican al menú moderno de cafetería.
+                    Los colores se aplican al menú de pedidos y a la carta pública.
                   </p>
-                  <a
-                    href={modernMenuUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:text-teal-800"
-                  >
-                    Abrir menú moderno
-                    <ExternalLink className="w-3.5 h-3.5" />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {publicMenuUrl && (
+                      <a
+                        href={publicMenuUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:text-teal-800"
+                      >
+                        Abrir menú de pedidos
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    {cartaUrl && (
+                      <a
+                        href={cartaUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-sm font-medium text-teal-700 hover:text-teal-800"
+                      >
+                        Abrir carta pública
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                    <a
+                      href={modernMenuUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Vista previa interna, no es el menú que usan los clientes"
+                      className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800"
+                    >
+                      Vista previa experimental
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
                 </div>
-
-                {menuThemeError && <p className="text-sm text-rose-600">{menuThemeError}</p>}
-                {menuThemeNotice && <p className="text-sm text-emerald-600">{menuThemeNotice}</p>}
               </div>
             </div>
           </div>
@@ -2622,8 +3013,8 @@ export function SettingsPage() {
                 action={
                 <button
                   onClick={() => {
-                    if (categories.length === 0) { setConfirmAction({ kind: 'no-categories' }); return; }
-                     setEditingItem(null); setNewItemName(''); setNewItemPrice(''); setNewItemCategory(categories[0].id); setNewItemImageUrl(''); setNewItemDescription(''); setNewItemIngredients(''); setNewItemTags([]); setNewItemFeatured(false); setImageError(''); setItemError(''); setShowItemModal(true);
+                     if (categories.length === 0) { setConfirmAction({ kind: 'no-categories' }); return; }
+                     setEditingItem(null); setNewItemName(''); setNewItemPrice(''); setNewItemCategory(categories[0].id); setNewItemImageUrl(''); setNewItemDescription(''); setNewItemIngredients(''); setNewItemTags([]); setNewItemFeatured(false); setNewItemStock(''); setNewItemScheduleEnabled(false); setNewItemScheduleDays([]); setNewItemScheduleFrom(''); setNewItemScheduleTo(''); setNewItemOptionGroups([]); setImageError(''); setItemError(''); setShowItemModal(true);
                   }}
                   className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium transition-all duration-150"
                 >
@@ -2667,10 +3058,33 @@ export function SettingsPage() {
                                     )}
                                   </div>
                                 )}
+                                {((item.optionGroups?.length ?? 0) > 0 ||
+                                  (item.stock !== null && item.stock !== undefined) ||
+                                  item.schedule) && (
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold text-slate-400">
+                                    {(item.optionGroups?.length ?? 0) > 0 && (
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <SlidersHorizontal className="w-3 h-3" />
+                                        {item.optionGroups?.length} opciones
+                                      </span>
+                                    )}
+                                    {item.stock !== null && item.stock !== undefined && (
+                                      <span className={item.stock === 0 ? 'text-rose-500' : ''}>
+                                        Stock: {item.stock}
+                                      </span>
+                                    )}
+                                    {item.schedule && (
+                                      <span className="inline-flex items-center gap-0.5">
+                                        <CalendarClock className="w-3 h-3" />
+                                        {scheduleLabel(item.schedule)}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
-                               <button onClick={() => { setEditingItem(item); setNewItemName(item.name); setNewItemPrice(String(item.price)); setNewItemCategory(item.categoryId); setNewItemImageUrl(item.imageUrl ?? ''); setNewItemDescription(item.description ?? ''); setNewItemIngredients(item.ingredients ?? ''); setNewItemTags(item.tags); setNewItemFeatured(item.featured); setImageError(''); setItemError(''); setShowItemModal(true); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                               <button onClick={() => { setEditingItem(item); setNewItemName(item.name); setNewItemPrice(String(item.price)); setNewItemCategory(item.categoryId); setNewItemImageUrl(item.imageUrl ?? ''); setNewItemDescription(item.description ?? ''); setNewItemIngredients(item.ingredients ?? ''); setNewItemTags(item.tags); setNewItemFeatured(item.featured); setNewItemStock(item.stock == null ? '' : String(item.stock)); setNewItemScheduleEnabled(Boolean(item.schedule)); setNewItemScheduleDays(item.schedule?.days ?? []); setNewItemScheduleFrom(item.schedule?.from ?? ''); setNewItemScheduleTo(item.schedule?.to ?? ''); setNewItemOptionGroups(item.optionGroups ?? []); setImageError(''); setItemError(''); setShowItemModal(true); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
                                 <Edit3 className="w-4 h-4" />
                               </button>
                               <button
@@ -2694,193 +3108,363 @@ export function SettingsPage() {
 
         {activeTab === 'qrs' && (
           <div className="space-y-4">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="bg-slate-950 text-white rounded-xl p-5">
-              <p className="text-amber-300 text-[11px] uppercase tracking-widest font-bold">1 · Para pedir en el local</p>
-              <h2 className="text-lg font-bold mt-1">QR de las mesas</h2>
-              <p className="text-slate-300 text-sm mt-1">Pegalo en cada mesa. El cliente elige su mesa y pide.</p>
-              {publicMenuUrl ? (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- QR externo de tamaño fijo; no compensa el costo de optimización de next/image. */}
-                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(publicMenuUrl)}`} alt="QR del menú digital" className="w-36 h-36 bg-white p-2 rounded-xl mt-4" />
-                  <p className="text-slate-400 text-xs mt-3 break-all">{publicMenuUrl}</p>
-                  <div className="flex gap-2 mt-3">
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_260px]">
+                <div className="p-4 sm:p-5">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-teal-700">
+                    <ExternalLink className="h-3 w-3" />
+                    Para compartir
+                  </span>
+                  <h2 className="mt-2 text-lg font-bold text-slate-800">Carta pública</h2>
+                  <p className="mt-1 max-w-xl text-sm text-slate-500">
+                    Para Instagram, WhatsApp o la puerta del local. Muestra el menú actualizado y no permite pedir.
+                  </p>
+                  <div className="mt-4 flex items-stretch gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
+                      <Link2 className="h-4 w-4 shrink-0 text-slate-400" />
+                      <span className="truncate text-xs text-slate-500">{cartaUrl || 'Cargando…'}</span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => window.open(publicMenuUrl, '_blank')}
-                      className="flex-1 py-2 bg-white text-slate-900 rounded-lg text-sm font-medium hover:bg-slate-100"
+                      onClick={() => void copyQrLink(cartaUrl, 'share')}
+                      disabled={!cartaUrl}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                     >
-                      Abrir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { void navigator.clipboard?.writeText(publicMenuUrl); }}
-                      className="flex-1 py-2 bg-white/10 text-white rounded-lg text-sm font-medium hover:bg-white/20"
-                    >
-                      Copiar link
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <p className="text-slate-400 text-sm mt-4">Cargando…</p>
-              )}
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-xl p-5">
-              <p className="text-indigo-500 text-[11px] uppercase tracking-widest font-bold">2 · Para difundir</p>
-              <h2 className="text-lg font-bold mt-1 text-slate-800">Carta sin pedido</h2>
-              <p className="text-slate-500 text-sm mt-1">Para Instagram, bio o WhatsApp. Solo muestra, no vende.</p>
-              {cartaUrl ? (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- QR externo de tamaño fijo; no compensa el costo de optimización de next/image. */}
-                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(cartaUrl)}`} alt="QR de la carta para compartir" className="w-36 h-36 bg-white p-2 rounded-xl border border-slate-200 mt-4" />
-                  <p className="text-slate-400 text-xs mt-3 break-all">{cartaUrl}</p>
-                  <div className="flex gap-2 mt-3">
-                    <button
-                      type="button"
-                      onClick={() => window.open(cartaUrl, '_blank')}
-                      className="flex-1 py-2 bg-white border border-slate-200 text-slate-700 rounded-lg text-sm font-medium hover:bg-slate-50"
-                    >
-                      Abrir
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { void navigator.clipboard?.writeText(cartaUrl); }}
-                      className="flex-1 py-2 bg-slate-900 text-white rounded-lg text-sm font-medium hover:bg-slate-800"
-                    >
-                      Copiar link
+                      {copiedQrKey === 'share' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                      {copiedQrKey === 'share' ? 'Copiado' : 'Copiar'}
                     </button>
                   </div>
-                </>
-              ) : (
-                <p className="text-slate-400 text-sm mt-4">Cargando…</p>
-              )}
-            </div>
-          </div>
-
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <SectionHeader
-              title="Tarjetas para plastificar"
-              hint="Una por mesa: logo, nombre, QR, zona y número. Descargá el PNG o imprimí."
-              action={
-                <button
-                  type="button"
-                  onClick={handlePrintAll}
-                  disabled={generatingCard || tables.length === 0}
-                  className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-sm font-medium"
-                >
-                  {generatingCard ? <Loader2 className="w-4 h-4 animate-spin" /> : <Printer className="w-4 h-4" />}
-                  Imprimir todas ({tables.length})
-                </button>
-              }
-            />
-            <div className="p-4 grid gap-4 lg:grid-cols-2">
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="block text-sm font-medium text-slate-600 mb-1">Zona</span>
-                    <select
-                      value={cardZone}
-                      onChange={(e) => {
-                        setCardZone(e.target.value);
-                        setCardTableId('');
-                      }}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { if (cartaUrl) window.open(cartaUrl, '_blank', 'noopener,noreferrer'); }}
+                      disabled={!cartaUrl}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                     >
-                      <option value="">Todas</option>
-                      {zones.map((z) => (
-                        <option key={z.id} value={z.slug}>{z.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="block text-sm font-medium text-slate-600 mb-1">Mesa</span>
-                    <select
-                      value={cardTableId}
-                      onChange={(e) => setCardTableId(e.target.value)}
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
-                    >
-                      <option value="">Elegí…</option>
-                      {tables
-                        .filter((t) => !cardZone || t.zone === cardZone)
-                        .map((t) => {
-                          const zoneName = zones.find((z) => z.slug === t.zone)?.name ?? t.zone;
-                          return (
-                            <option key={t.id} value={t.id}>
-                              {zoneName} · Mesa {t.number}
-                            </option>
-                          );
-                        })}
-                    </select>
-                  </label>
+                      Abrir carta
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </button>
+                    {publicMenuUrl && (
+                      <a
+                        href={publicMenuUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Abre el menú sin mesa, solo para probarlo"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                      >
+                        Probar menú
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
                 </div>
+                <div className="flex flex-col items-center justify-center gap-2 border-t border-slate-100 bg-slate-50 p-4 md:border-l md:border-t-0">
+                  {shareQr ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- QR generado como data URL; next/image no lo optimiza. */}
+                      <img
+                        src={shareQr}
+                        alt="QR de la carta pública"
+                        className="h-32 w-32 rounded-xl border border-slate-200 bg-white p-2"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => downloadDataUrl(shareQr, 'carta-qr.png')}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Descargar QR
+                      </button>
+                    </>
+                  ) : (
+                    <div className="flex h-32 w-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white text-slate-400">
+                      {shareQrLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <QrCode className="h-6 w-6" />}
+                      <span className="text-[11px]">{shareQrLoading ? 'Generando…' : restaurantId ? 'Sin QR' : 'Sin link'}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+              <SectionHeader
+                title={`QR de mesas${tables.length > 0 ? ` (${tables.length})` : ''}`}
+                hint="Cada mesa tiene su QR firmado: al escanearlo, el menú abre con la mesa ya elegida."
+                action={
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTableQrsRefresh((value) => value + 1)}
+                      disabled={tableQrsLoading || tables.length === 0}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-4 w-4 ${tableQrsLoading ? 'animate-spin' : ''}`} />
+                      Actualizar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handlePrintAll}
+                      disabled={generatingCard || tables.length === 0}
+                      className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                    >
+                      {generatingCard ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
+                      Imprimir todas
+                    </button>
+                  </div>
+                }
+              />
+
+              <div className="border-b border-slate-100 p-3 sm:p-4">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <label className="relative flex-1">
+                    <span className="sr-only">Buscar mesa o zona</span>
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={qrSearch}
+                      onChange={(event) => setQrSearch(event.target.value)}
+                      placeholder="Buscar mesa o zona…"
+                      className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm"
+                    />
+                  </label>
+                  <select
+                    value={qrZoneFilter}
+                    onChange={(event) => setQrZoneFilter(event.target.value)}
+                    aria-label="Filtrar por zona"
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm sm:w-52"
+                  >
+                    <option value="">Todas las zonas</option>
+                    {qrZoneOptions.map((zone) => (
+                      <option key={zone.slug} value={zone.slug}>
+                        {zone.name} ({zone.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {tables.length > 0 && (
+                  <p className="mt-2 text-xs text-slate-400">
+                    {visibleTables.length === tables.length
+                      ? `${tables.length} ${tables.length === 1 ? 'mesa' : 'mesas'} listas para imprimir.`
+                      : `${visibleTables.length} de ${tables.length} mesas.`}
+                  </p>
+                )}
+              </div>
+
+              <div className="p-3 sm:p-4">
                 {loadingTables ? (
-                  <p className="text-sm text-slate-400 flex items-center gap-2">
-                    <Loader2 className="w-4 h-4 animate-spin" /> Cargando mesas…
+                  <p className="flex items-center gap-2 text-sm text-slate-400">
+                    <Loader2 className="h-4 w-4 animate-spin" /> Cargando mesas…
                   </p>
                 ) : tables.length === 0 ? (
-                  <p className="text-sm text-slate-400">Todavía no hay mesas. Crealas desde Salón.</p>
-                ) : !selectedCardTable ? (
-                  <p className="text-sm text-slate-400">Elegí una mesa para ver su tarjeta.</p>
-                ) : (
-                  <div className="flex gap-2">
+                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center">
+                    <QrCode className="mx-auto h-8 w-8 text-slate-300" />
+                    <p className="mt-2 font-medium text-slate-700">Todavía no hay mesas</p>
+                    <p className="mt-1 text-sm text-slate-400">
+                      Creá las mesas del salón y cada una va a tener su QR listo para imprimir.
+                    </p>
                     <button
                       type="button"
-                      onClick={handleDownloadCard}
-                      disabled={!cardQr}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+                      onClick={() => setActiveTab('zones')}
+                      className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
                     >
-                      <Download className="w-4 h-4" />
-                      Descargar PNG
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handlePrintCard}
-                      disabled={!cardQr}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-sm font-medium"
-                    >
-                      <Printer className="w-4 h-4" />
-                      Imprimir
+                      <MapPin className="h-4 w-4" />
+                      Configurar mesas
                     </button>
                   </div>
-                )}
-                {cardError && <p className="text-sm text-rose-600">{cardError}</p>}
-                {selectedCardTable && (
-                  <p className="text-xs text-slate-400 break-all">
-                    {typeof window !== 'undefined' && restaurantId && selectedCardTable.publicToken
-                      ? buildTableMenuUrl(
-                          publicOrigin,
-                          restaurantId,
-                          selectedCardTable.number,
-                          selectedCardTable.publicToken,
-                        )
-                      : ''}
-                  </p>
-                )}
-              </div>
-              <div>
-                {selectedCardTable ? (
-                  <TableCardPreview
-                    restaurantName={brandingName}
-                    logoUrl={brandingLogo}
-                    qrDataUrl={cardQr}
-                    zoneName={selectedZoneName}
-                    tableNumber={selectedCardTable.number}
-                  />
+                ) : visibleTables.length === 0 ? (
+                  <div className="p-6 text-center">
+                    <p className="text-sm text-slate-500">No hay mesas con ese filtro.</p>
+                    <button
+                      type="button"
+                      onClick={() => { setQrSearch(''); setQrZoneFilter(''); }}
+                      className="mt-2 text-sm font-semibold text-teal-700 hover:text-teal-800"
+                    >
+                      Limpiar filtros
+                    </button>
+                  </div>
                 ) : (
-                  <div className="h-full min-h-[280px] rounded-xl border-2 border-dashed border-slate-200 flex items-center justify-center p-6 text-center">
-                    <p className="text-sm text-slate-400">La vista previa aparece acá.</p>
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                    {visibleTables.map((table) => {
+                      const qrDataUrl = tableQrs[table.id];
+                      const zoneName = zoneNameOfTable(table);
+                      const menuUrl = table.publicToken
+                        ? buildTableMenuUrl(publicOrigin, restaurantId, table.number, table.publicToken)
+                        : '';
+                      return (
+                        <div key={table.id} className="flex flex-col rounded-xl border border-slate-200 p-3 transition-colors hover:border-slate-300">
+                          <button
+                            type="button"
+                            onClick={() => openTableQrPreview(table)}
+                            title="Ver tarjeta"
+                            aria-label={`Ver tarjeta QR de la mesa ${table.number}`}
+                            className="group block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2"
+                          >
+                            <div className="flex aspect-square items-center justify-center rounded-lg bg-slate-50 p-3">
+                              {qrDataUrl ? (
+                                // eslint-disable-next-line @next/next/no-img-element -- QR generado como data URL; next/image no lo optimiza.
+                                <img
+                                  src={qrDataUrl}
+                                  alt={`QR de ${zoneName} · Mesa ${table.number}`}
+                                  className="h-full w-full bg-white transition-opacity group-hover:opacity-80"
+                                />
+                              ) : (
+                                <div className="flex flex-col items-center gap-2 text-slate-400">
+                                  {tableQrsLoading ? <Loader2 className="h-6 w-6 animate-spin" /> : <QrCode className="h-6 w-6" />}
+                                  <span className="text-xs">{tableQrsLoading ? 'Generando…' : 'Sin QR'}</span>
+                                </div>
+                              )}
+                            </div>
+                          </button>
+                          <div className="mt-3 flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-bold text-slate-800">Mesa {table.number}</p>
+                              <p className="truncate text-xs text-slate-400">{zoneName}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => { if (menuUrl) window.open(menuUrl, '_blank', 'noopener,noreferrer'); }}
+                              disabled={!menuUrl}
+                              title="Abrir menú de la mesa"
+                              aria-label={`Abrir menú de la mesa ${table.number}`}
+                              className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                            >
+                              <ExternalLink className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="mt-auto grid grid-cols-2 gap-1.5 pt-3">
+                            <button
+                              type="button"
+                              onClick={() => { void downloadTableQr(table); }}
+                              disabled={!qrDataUrl}
+                              title="Descargar tarjeta PNG"
+                              aria-label={`Descargar tarjeta QR de la mesa ${table.number}`}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Descargar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => printTableQr(table)}
+                              disabled={!qrDataUrl}
+                              title="Imprimir tarjeta"
+                              aria-label={`Imprimir tarjeta QR de la mesa ${table.number}`}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              <Printer className="h-3.5 w-3.5" />
+                              Imprimir
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                {tableQrsError && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <p className="min-w-0 flex-1">{tableQrsError}</p>
+                    <button
+                      type="button"
+                      onClick={() => { setTableQrsError(''); setTableQrsRefresh((value) => value + 1); }}
+                      className="shrink-0 rounded-md bg-white px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      Reintentar
+                    </button>
                   </div>
                 )}
               </div>
             </div>
-          </div>
           </div>
         )}
             </div>
           </div>
         )}
       </div>
+
+      {qrPreviewTable && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          role="presentation"
+          onClick={() => setQrPreviewTableId(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="qr-preview-title"
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="sticky top-0 flex items-start justify-between gap-3 border-b border-slate-100 bg-white p-4">
+              <div>
+                <h3 id="qr-preview-title" className="font-bold text-slate-800">
+                  Mesa {qrPreviewTable.number} · {qrPreviewZoneName}
+                </h3>
+                <p className="text-xs text-slate-500">Tarjeta lista para plastificar</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrPreviewTableId(null)}
+                aria-label="Cerrar vista previa"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-5">
+              <TableCardPreview
+                restaurantName={brandingName}
+                logoUrl={brandingLogo}
+                qrDataUrl={qrPreviewQr}
+                zoneName={qrPreviewZoneName}
+                tableNumber={qrPreviewTable.number}
+              />
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-xs text-slate-500">
+                  {qrPreviewUrl || 'Link no disponible'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void copyQrLink(qrPreviewUrl, qrPreviewTable.id)}
+                  disabled={!qrPreviewUrl}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-white px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 disabled:opacity-50"
+                >
+                  {copiedQrKey === qrPreviewTable.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedQrKey === qrPreviewTable.id ? 'Copiado' : 'Copiar'}
+                </button>
+              </div>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => { if (qrPreviewUrl) window.open(qrPreviewUrl, '_blank', 'noopener,noreferrer'); }}
+                  disabled={!qrPreviewUrl}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  Abrir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { void downloadTableQr(qrPreviewTable); }}
+                  disabled={!qrPreviewQr}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => printTableQr(qrPreviewTable)}
+                  disabled={!qrPreviewQr}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-600 py-2.5 text-sm font-medium text-white hover:bg-teal-700 disabled:opacity-50"
+                >
+                  <Printer className="h-4 w-4" />
+                  Imprimir
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showZoneModal && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
@@ -2942,7 +3526,7 @@ export function SettingsPage() {
 
       {showItemModal && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md overflow-y-auto max-h-[90vh] shadow-2xl">
+          <div className="bg-white rounded-xl w-full max-w-2xl overflow-y-auto max-h-[90vh] shadow-2xl">
             <div className="flex items-center justify-between p-4 border-b border-slate-100 sticky top-0 bg-white">
               <h3 className="text-base font-bold text-slate-800">{editingItem ? 'Editar producto' : 'Nuevo producto'}</h3>
               <button onClick={() => setShowItemModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"><X className="w-5 h-5" /></button>
@@ -2976,6 +3560,106 @@ export function SettingsPage() {
                 <select value={newItemCategory} onChange={(e) => setNewItemCategory(e.target.value)} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg">
                   {categories.map((cat) => (<option key={cat.id} value={cat.id}>{cat.name}</option>))}
                 </select>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="item-stock" className="block text-sm font-medium text-slate-600 mb-2">
+                    Stock (opcional)
+                  </label>
+                  <input
+                    id="item-stock"
+                    type="number"
+                    inputMode="numeric"
+                    min="0"
+                    step="1"
+                    value={newItemStock}
+                    onChange={(e) => setNewItemStock(e.target.value)}
+                    placeholder="Sin límite"
+                    className="w-full px-3 py-2.5 border border-slate-200 rounded-lg"
+                  />
+                  <p className="mt-1 text-xs text-slate-400">
+                    Vacío = sin límite. Se descuenta con cada pedido.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-medium text-slate-700">Disponibilidad horaria</p>
+                      <p className="text-xs text-slate-400">Días y horario para venderlo.</p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={newItemScheduleEnabled}
+                      onClick={() => setNewItemScheduleEnabled((value) => !value)}
+                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                        newItemScheduleEnabled ? 'bg-teal-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                          newItemScheduleEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {newItemScheduleEnabled && (
+                    <div className="mt-3 space-y-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {SCHEDULE_DAYS.map((day) => {
+                          const active = newItemScheduleDays.includes(day.value);
+                          return (
+                            <button
+                              key={day.value}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                setNewItemScheduleDays((prev) =>
+                                  active
+                                    ? prev.filter((value) => value !== day.value)
+                                    : [...prev, day.value],
+                                )
+                              }
+                              className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                                active
+                                  ? 'border-slate-900 bg-slate-900 text-white'
+                                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                              }`}
+                            >
+                              {day.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="block">
+                          <span className="mb-1 block text-[11px] font-semibold text-slate-500">Desde</span>
+                          <input
+                            type="time"
+                            value={newItemScheduleFrom}
+                            onChange={(e) => setNewItemScheduleFrom(e.target.value)}
+                            className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-1 block text-[11px] font-semibold text-slate-500">Hasta</span>
+                          <input
+                            type="time"
+                            value={newItemScheduleTo}
+                            onChange={(e) => setNewItemScheduleTo(e.target.value)}
+                            className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm"
+                          />
+                        </label>
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Sin días marcados = todos los días. Sin horas = todo el día.
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
               <div>
                 <label className="block text-sm font-medium text-slate-600 mb-2">Descripción</label>
@@ -3073,6 +3757,124 @@ export function SettingsPage() {
                 <Star className={`w-4 h-4 ${newItemFeatured ? 'fill-amber-400 text-amber-400' : ''}`} />
                 {newItemFeatured ? 'Destacado del chef' : 'Marcar como recomendado'}
               </button>
+
+              <div className="rounded-lg border border-slate-200 p-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-medium text-slate-700">Extras</p>
+                    <p className="text-xs text-slate-400">
+                      Opcionales: el cliente puede elegir uno, varios o ninguno.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={addOptionGroup}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-100"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Extras
+                  </button>
+                </div>
+
+                {newItemOptionGroups.length === 0 ? (
+                  <p className="mt-2 text-xs text-slate-400">Sin extras.</p>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    {newItemOptionGroups.map((group) => (
+                      <div key={group.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                        <div className="flex items-center gap-2">
+                          <input
+                            value={group.name}
+                            onChange={(e) => updateOptionGroup(group.id, { name: e.target.value })}
+                            placeholder="Ej. Tamaño"
+                            className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removeOptionGroup(group.id)}
+                            aria-label="Eliminar grupo"
+                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span className="text-slate-500">Máximo por pedido:</span>
+                          <input
+                            type="number"
+                            min={1}
+                            max={group.options.length}
+                            value={group.maxSelections}
+                            onChange={(e) =>
+                              updateOptionGroup(group.id, {
+                                maxSelections: Math.max(
+                                  1,
+                                  Math.min(
+                                    group.options.length,
+                                    Number(e.target.value) || 1,
+                                  ),
+                                ),
+                              })
+                            }
+                            className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs"
+                          />
+                          <span className="text-slate-400">opciones (puede no elegir ninguna)</span>
+                        </div>
+
+                        <div className="mt-2 space-y-1.5">
+                          {group.options.map((option) => (
+                            <div key={option.id} className="flex items-center gap-2">
+                              <input
+                                value={option.name}
+                                onChange={(e) =>
+                                  updateOption(group.id, option.id, { name: e.target.value })
+                                }
+                                placeholder="Ej. Grande"
+                                className="min-w-0 flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                              />
+                              <div className="relative w-28 shrink-0">
+                                <DollarSign className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={option.priceDelta}
+                                  onChange={(e) =>
+                                    updateOption(group.id, option.id, {
+                                      priceDelta: Math.max(0, Number(e.target.value) || 0),
+                                    })
+                                  }
+                                  className="w-full pl-7 pr-2 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => removeOption(group.id, option.id)}
+                                disabled={group.options.length <= 1}
+                                aria-label="Eliminar opción"
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-30"
+                              >
+                                <X className="w-4 h-4" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => addOption(group.id)}
+                          className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Opción
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {itemError && <p className="text-sm text-rose-600">{itemError}</p>}
             </div>
             <div className="flex gap-3 p-4 bg-slate-50 sticky bottom-0">

@@ -81,6 +81,8 @@ interface StatsPayload {
     collected: number;
     pending: number;
     averageTicket: number;
+    discounts: number;
+    tips: number;
   };
   previous: {
     orders: number;
@@ -799,6 +801,13 @@ export function StatsDashboard() {
                     }% (${summary.canceled})`}
                   />
                 </div>
+
+                {(summary.discounts > 0 || summary.tips > 0) && (
+                  <p className="text-xs text-slate-500">
+                    Descuentos: <strong>{money(summary.discounts)}</strong> · Propinas:{' '}
+                    <strong>{money(summary.tips)}</strong>
+                  </p>
+                )}
 
                 <Card
                   title="Ventas por día"

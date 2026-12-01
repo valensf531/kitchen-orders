@@ -1,408 +1,534 @@
 'use client';
 
-import { Order, OrderStatus, OrderItem } from '@/types/order';
-import { Clock, Check, UtensilsCrossed, MessageSquare, Coffee, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { useEffect, useState, useMemo } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  ChefHat,
+  Clock,
+  Coffee,
+  Loader2,
+  MapPin,
+  MessageSquare,
+  StickyNote,
+  UtensilsCrossed,
+  X,
+  XCircle,
+} from 'lucide-react';
+import type { Order, OrderStatus } from '@/types/order';
+import { summarizeModifiers } from '@/lib/menu-options';
+import {
+  formatKitchenDuration,
+  getKitchenUrgency,
+  getMinutesSince,
+  getOrderTiming,
+  partitionOrderItems,
+  type KitchenUrgency,
+} from '@/lib/kitchen';
+import { useNow } from '@/hooks/use-now';
 import { ConfirmDialog } from './ConfirmDialog';
 
 interface OrderCardProps {
   order: Order;
   orderNumber: number;
-  onStatusChange: (id: string, status: string, reason?: string) => void;
-  onItemDelivered?: (orderId: string, itemIndex: number, delivered: boolean) => void;
+  onStatusChange: (id: string, status: OrderStatus, reason?: string) => Promise<boolean>;
+  onItemDelivered?: (
+    orderId: string,
+    itemIndex: number,
+    delivered: boolean,
+  ) => Promise<boolean>;
 }
 
-function isDrinkItem(item: OrderItem): boolean {
-  return (
-    item.category === 'drink' ||
-    /^(bebida|drink|refresco|café|coffee|jugo|agua|cerveza|vino|te|soda|cola|limonada)/i.test(item.name)
-  );
-}
-
-function getTimeAgo(dateString: string | undefined): string {
-  if (!dateString) return '0s';
-  const now = new Date();
-  const date = new Date(dateString);
-  if (isNaN(date.getTime())) return '0s';
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffSecs = Math.floor((diffMs % 60000) / 1000);
-  
-  if (diffMins === 0) return `${diffSecs}s`;
-  if (diffMins < 60) return `${diffMins}m ${diffSecs}s`;
-  const diffHours = Math.floor(diffMins / 60);
-  return `${diffHours}h ${diffMins % 60}m`;
-}
-
-function getMinutesAgo(dateString: string | undefined): number {
-  if (!dateString) return 0;
-  const now = new Date();
-  const date = new Date(dateString);
-  if (isNaN(date.getTime())) return 0;
-  return (now.getTime() - date.getTime()) / 60000;
-}
-
-function getTimeInStatus(
-  createdAt: string, 
-  processingAt: string | undefined, 
-  finishedAt: string | undefined, 
-  status: OrderStatus
-): { received: string; processing: string } {
-  const created = new Date(createdAt);
-  const processing = processingAt ? new Date(processingAt) : null;
-  const finished = finishedAt ? new Date(finishedAt) : null;
-  
-  const formatMs = (ms: number) => {
-    if (ms <= 0) return '-';
-    const mins = Math.floor(ms / 60000);
-    const secs = Math.floor((ms % 60000) / 1000);
-    if (mins === 0) return `${secs}s`;
-    if (mins < 60) return `${mins}m ${secs}s`;
-    const hours = Math.floor(mins / 60);
-    return `${hours}h ${mins % 60}m`;
-  };
-  
-  if (status === 'received') {
-    const now = new Date();
-    return {
-      received: formatMs(now.getTime() - created.getTime()),
-      processing: '-',
-    };
-  }
-  
-  if (status === 'processing') {
-    const now = new Date();
-    if (processing) {
-      const processingTime = now.getTime() - processing.getTime();
-      return {
-        received: formatMs(processing.getTime() - created.getTime()),
-        processing: formatMs(processingTime),
-      };
-    }
-    return {
-      received: formatMs(now.getTime() - created.getTime()),
-      processing: '-',
-    };
-  }
-  
-  if (status === 'finished') {
-    if (processing && finished) {
-      const processingTime = finished.getTime() - processing.getTime();
-      return {
-        received: formatMs(processing.getTime() - created.getTime()),
-        processing: formatMs(processingTime),
-      };
-    }
-    return {
-      received: formatMs(finished ? finished.getTime() - created.getTime() : 0),
-      processing: '-',
-    };
-  }
-  
-  if (status === 'canceled') {
-    if (processing) {
-      return {
-        received: formatMs(processing.getTime() - created.getTime()),
-        processing: '-',
-      };
-    }
-    return {
-      received: '-',
-      processing: '-',
-    };
-  }
-  
-  return { received: '-', processing: '-' };
-}
-
-const STATUS_CONFIG: Record<OrderStatus, { label: string; bg: string; text: string; progress: number; accent: string }> = {
-  received: { label: 'Recibido', bg: 'bg-amber-100', text: 'text-amber-700', progress: 33, accent: 'bg-amber-500' },
-  processing: { label: 'En Progreso', bg: 'bg-indigo-500', text: 'text-white', progress: 66, accent: 'bg-indigo-500' },
-  finished: { label: 'Finalizado', bg: 'bg-teal-100', text: 'text-teal-700', progress: 100, accent: 'bg-teal-500' },
-  canceled: { label: 'Cancelado', bg: 'bg-slate-100', text: 'text-slate-500', progress: 0, accent: 'bg-slate-400' },
+const STATUS_META: Record<
+  OrderStatus,
+  { label: string; badge: string; bar: string }
+> = {
+  received: {
+    label: 'Recibido',
+    badge: 'bg-brand-soft text-brand-ink',
+    bar: 'bg-brand',
+  },
+  processing: {
+    label: 'En cocina',
+    badge: 'bg-indigo-100 text-indigo-700',
+    bar: 'bg-indigo-500',
+  },
+  finished: {
+    label: 'Listo',
+    badge: 'bg-positive-soft text-positive',
+    bar: 'bg-positive',
+  },
+  canceled: {
+    label: 'Cancelado',
+    badge: 'bg-slate-100 text-slate-500',
+    bar: 'bg-slate-400',
+  },
 };
 
-export function OrderCard({ order, orderNumber, onStatusChange, onItemDelivered }: OrderCardProps) {
+const URGENCY_META: Record<
+  KitchenUrgency,
+  { timer: string; border: string; strip: string; chip: string }
+> = {
+  normal: {
+    timer: 'text-ink',
+    border: 'border-line',
+    strip: '',
+    chip: '',
+  },
+  warning: {
+    timer: 'text-amber-600',
+    border: 'border-amber-200',
+    strip: 'bg-amber-500',
+    chip: 'bg-amber-100 text-amber-700',
+  },
+  critical: {
+    timer: 'text-rose-600',
+    border: 'border-rose-300 ring-1 ring-rose-100',
+    strip: 'bg-rose-500',
+    chip: 'bg-rose-100 text-rose-700',
+  },
+};
+
+function formatZone(zone: string | undefined): string {
+  return zone ? zone.replace(/_/g, ' ') : '';
+}
+
+export const OrderCard = memo(function OrderCard({
+  order,
+  orderNumber,
+  onStatusChange,
+  onItemDelivered,
+}: OrderCardProps) {
   const isCompleted = order.status === 'finished' || order.status === 'canceled';
-  
-  const [timeAgo, setTimeAgo] = useState('0s');
-  const [minutesAgo, setMinutesAgo] = useState(0);
-  const [timeInStatus, setTimeInStatus] = useState<{ received: string; processing: string }>({ received: '-', processing: '-' });
+  const now = useNow(isCompleted ? 60000 : 1000);
+
+  const [statusBusy, setStatusBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const deliveredFromServer = useMemo(() => {
+  const [delivering, setDelivering] = useState<Set<number>>(new Set());
+  const [pendingDeliveries, setPendingDeliveries] = useState<Map<number, boolean>>(
+    new Map(),
+  );
+
+  const timing = useMemo(() => getOrderTiming(order, now), [order, now]);
+  const minutes = getMinutesSince(order.createdAt, now);
+  const urgency = getKitchenUrgency(minutes, order.status);
+  const statusMeta = STATUS_META[order.status];
+  const urgencyMeta = URGENCY_META[urgency];
+
+  const { food, drinks } = useMemo(
+    () => partitionOrderItems(order.items),
+    [order.items],
+  );
+
+  const serverDelivered = useMemo(() => {
     const delivered = new Set<number>();
-    order.items.forEach((item, idx) => {
-      if (item.delivered) delivered.add(idx);
+    order.items.forEach((item, index) => {
+      if (item.delivered) delivered.add(index);
     });
     return delivered;
   }, [order.items]);
-  const [deliveredItems, setDeliveredItems] = useState<Set<number>>(new Set());
-
-  const drinkItems = order.items.reduce<Array<OrderItem & { originalIndex: number }>>((acc, item, idx) => {
-    if (isDrinkItem(item)) acc.push({ ...item, originalIndex: idx });
-    return acc;
-  }, []);
-
-  const foodItems = order.items.reduce<Array<OrderItem & { originalIndex: number }>>((acc, item, idx) => {
-    if (!isDrinkItem(item)) acc.push({ ...item, originalIndex: idx });
-    return acc;
-  }, []);
-
-  const handleCancel = () => {
-    setCancelOpen(true);
-  };
-
-  const handleDrinkToggle = (originalIndex: number) => {
-    const newDelivered = new Set(deliveredItems);
-    if (newDelivered.has(originalIndex)) {
-      newDelivered.delete(originalIndex);
-    } else {
-      newDelivered.add(originalIndex);
-    }
-    setDeliveredItems(newDelivered);
-    onItemDelivered?.(order.id, originalIndex, newDelivered.has(originalIndex));
-  };
 
   useEffect(() => {
-    const updateTime = () => {
-      if (isCompleted) {
-        const totalMs = (order.finishedAt ? new Date(order.finishedAt).getTime() : 0) - new Date(order.createdAt).getTime();
-        const formatTotal = (ms: number) => {
-          if (ms <= 0) return '-';
-          const mins = Math.floor(ms / 60000);
-          const secs = Math.floor((ms % 60000) / 1000);
-          if (mins === 0) return `${secs}s`;
-          if (mins < 60) return `${mins}m ${secs}s`;
-          const hours = Math.floor(mins / 60);
-          return `${hours}h ${mins % 60}m`;
-        };
-        setTimeAgo(formatTotal(totalMs));
-        setMinutesAgo(getMinutesAgo(order.finishedAt || order.updatedAt));
-      } else {
-        setTimeAgo(getTimeAgo(order.createdAt));
-        setMinutesAgo(getMinutesAgo(order.createdAt));
-      }
-      setTimeInStatus(getTimeInStatus(order.createdAt, order.processingAt, order.finishedAt, order.status));
-    };
-    
-    updateTime();
-    
-    if (isCompleted) return;
-    
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
-  }, [order.createdAt, order.processingAt, order.finishedAt, order.status, order.updatedAt, isCompleted]);
+    setPendingDeliveries((previous) => {
+      if (previous.size === 0) return previous;
+      let changed = false;
+      const next = new Map(previous);
+      previous.forEach((value, index) => {
+        if (serverDelivered.has(index) === value) {
+          next.delete(index);
+          changed = true;
+        }
+      });
+      return changed ? next : previous;
+    });
+  }, [serverDelivered]);
 
-  const isOverdue = minutesAgo >= 25 && !isCompleted;
-  const statusConfig = STATUS_CONFIG[order.status];
+  const isDelivered = (index: number) =>
+    pendingDeliveries.has(index)
+      ? Boolean(pendingDeliveries.get(index))
+      : serverDelivered.has(index);
+
+  const deliveredDrinks = drinks.filter(({ index }) => isDelivered(index)).length;
+  const pendingDrinks = drinks.length - deliveredDrinks;
+  const foodItemCount = food.reduce((sum, { item }) => sum + item.quantity, 0);
+  const canceledItems = order.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => item.canceled);
+
+  const stageLabel =
+    order.status === 'received'
+      ? 'Esperando inicio'
+      : order.status === 'processing'
+        ? timing.processingMs > 0
+          ? `En cocina ${formatKitchenDuration(timing.processingMs)}`
+          : 'En cocina'
+        : order.status === 'finished'
+          ? order.finishedByName
+            ? `Listo por ${order.finishedByName}`
+            : 'Listo para servir'
+          : order.canceledByName
+            ? `Cancelado por ${order.canceledByName}`
+            : 'Pedido cancelado';
+
+  const changeStatus = async (status: OrderStatus, reason?: string) => {
+    if (statusBusy) return;
+    setStatusBusy(true);
+    try {
+      await onStatusChange(order.id, status, reason);
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const toggleDrink = async (index: number) => {
+    if (isCompleted || delivering.has(index) || !onItemDelivered) return;
+    const next = !isDelivered(index);
+
+    setPendingDeliveries((previous) => new Map(previous).set(index, next));
+    setDelivering((previous) => new Set(previous).add(index));
+
+    try {
+      const ok = await onItemDelivered(order.id, index, next);
+      if (!ok) {
+        setPendingDeliveries((previous) => {
+          const copy = new Map(previous);
+          copy.delete(index);
+          return copy;
+        });
+      }
+    } finally {
+      setDelivering((previous) => {
+        const copy = new Set(previous);
+        copy.delete(index);
+        return copy;
+      });
+    }
+  };
+
+  const displayNumber = String(orderNumber).padStart(3, '0');
+  const zone = formatZone(order.zone);
+  const isDrinkEditable = !isCompleted && Boolean(onItemDelivered);
 
   return (
-    <div className={`bg-white rounded-xl p-4 w-full flex flex-col gap-3 border transition-all duration-200 ${
-      isOverdue 
-        ? 'border-rose-300 ring-2 ring-rose-200' 
-        : 'border-slate-200 hover:border-slate-300'
-    }`}>
-      
-      {isOverdue && (
-        <div className="flex items-center justify-center gap-2 py-1.5 px-3 bg-rose-500 text-white rounded-lg text-xs font-bold">
-          <AlertTriangle className="w-3.5 h-3.5" />
-          <span>Pedido urgente - más de 25 minutos</span>
-        </div>
-      )}
-      
-      <div className="flex justify-between items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="text-base font-bold text-slate-800">Pedido #{String(orderNumber).padStart(3, '0')}</h2>
-          {order.tableNumber && (
-            <p className="text-sm text-indigo-600 font-semibold mt-0.5">
-              Mesa {order.tableNumber}
-              {order.zone ? ` · ${order.zone.replace(/_/g, ' ')}` : ''}
-            </p>
-          )}
-        </div>
-        <div className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg ${statusConfig.bg} ${statusConfig.text}`}>
-          {order.status === 'finished' && <Check className="w-3 h-3" />}
-          <span className="text-[10px] font-bold">{statusConfig.label}</span>
-        </div>
-      </div>
+    <article
+      aria-label={`Pedido ${displayNumber}${order.tableNumber ? `, mesa ${order.tableNumber}` : ''}, ${statusMeta.label}`}
+      className={`kitchen-card-in flex h-full flex-col overflow-hidden rounded-2xl border bg-surface shadow-soft transition-shadow hover:shadow-lift ${urgencyMeta.border} ${
+        isCompleted ? 'bg-surface/80' : ''
+      }`}
+    >
+      <div
+        className={`h-1 w-full ${
+          urgency === 'normal' ? statusMeta.bar : urgencyMeta.strip
+        }`}
+      />
 
-      <div className="bg-slate-50 rounded-lg p-3 flex items-center gap-3">
-        <div className={`w-9 h-9 rounded-lg ${statusConfig.accent} flex items-center justify-center flex-shrink-0`}>
-          <Clock className="w-4 h-4 text-white" />
-        </div>
-        <div>
-          <p className="text-[10px] text-slate-500 font-medium">
-            {isCompleted ? 'Tiempo total' : 'Tiempo transcurrido'}
+      <header className="flex items-start justify-between gap-3 px-4 pt-3">
+        <div className="min-w-0">
+          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-ink-muted">
+            Comanda
           </p>
-          <p className={`text-lg font-bold ${isOverdue ? 'text-rose-600' : 'text-slate-800'}`}>{timeAgo}</p>
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-2">
+            <h2 className="text-2xl font-black leading-none tracking-tight text-ink">
+              #{displayNumber}
+            </h2>
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold ${statusMeta.badge}`}
+            >
+              {statusMeta.label}
+            </span>
+          </div>
+          <p className="mt-1.5 flex items-center gap-1.5 text-sm font-semibold text-ink-soft">
+            <MapPin className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
+            <span className="truncate">
+              {order.tableNumber
+                ? `Mesa ${order.tableNumber}`
+                : order.customerName || 'Sin mesa'}
+            </span>
+            {zone && <span className="truncate font-normal text-ink-muted">· {zone}</span>}
+          </p>
         </div>
-      </div>
 
-      {drinkItems.length > 0 && (
-        <div className="bg-amber-50 rounded-lg p-3 border border-amber-100">
-          <div className="flex items-center gap-2 mb-2">
-            <Coffee className="w-3.5 h-3.5 text-amber-600" />
-            <span className="text-[10px] font-bold text-amber-700 uppercase">Bebidas</span>
-            <span className="ml-auto text-[10px] text-amber-500">Marcar al entregar</span>
-          </div>
-          <div className="space-y-1.5">
-            {drinkItems.map((item) => {
-              const isDelivered = deliveredItems.has(item.originalIndex) || deliveredFromServer.has(item.originalIndex);
-              return (
-                <div 
-                  key={item.originalIndex} 
-                  className={`flex justify-between items-center p-2 rounded-lg transition-colors ${
-                    isDelivered 
-                      ? 'bg-teal-100 border border-teal-200' 
-                      : 'bg-white border border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleDrinkToggle(item.originalIndex)}
-                      disabled={isCompleted}
-                      className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                        isDelivered 
-                          ? 'bg-teal-500 border-teal-500 text-white' 
-                          : 'border-amber-300 hover:border-amber-400'
-                      } ${isCompleted ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
-                    >
-                      {isDelivered && <CheckCircle2 className="w-3 h-3" />}
-                    </button>
-                    <span className={`text-sm ${isDelivered ? 'text-teal-700 line-through' : 'text-slate-700'}`}>
-                      {item.name}
-                    </span>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                    isDelivered 
-                      ? 'bg-teal-200 text-teal-700' 
-                      : 'bg-amber-100 text-amber-700'
-                  }`}>
-                    x{item.quantity}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+        <div className="flex shrink-0 flex-col items-end">
+          {urgency !== 'normal' && (
+            <span
+              className={`mb-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide ${urgencyMeta.chip}`}
+            >
+              <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+              {urgency === 'critical' ? 'Urgente' : 'Demorado'}
+            </span>
+          )}
+          <p
+            className={`font-mono text-2xl font-bold leading-none tabular-nums ${
+              isCompleted ? 'text-ink-soft' : urgencyMeta.timer
+            }`}
+          >
+            {formatKitchenDuration(timing.totalMs)}
+          </p>
+          <p className="mt-1 text-[10px] uppercase tracking-wide text-ink-muted">
+            {isCompleted ? 'tiempo total' : 'en curso'}
+          </p>
         </div>
+      </header>
+
+      {food.length === 0 ? (
+        <p className="mx-4 mt-3 rounded-lg border border-line-soft bg-surface px-3 py-2 text-xs font-medium text-ink-muted">
+          {drinks.length > 0 ? 'Comanda solo de bebidas' : 'Sin ítems activos'}
+        </p>
+      ) : (
+        <section className="mx-4 mt-3 overflow-hidden rounded-xl border border-line">
+          <header className="flex items-center gap-2 bg-ink px-3 py-2 text-white">
+            <UtensilsCrossed className="h-4 w-4 text-brand" aria-hidden="true" />
+            <span className="text-[11px] font-bold uppercase tracking-[0.16em]">
+              {isCompleted ? 'Comida' : 'A preparar'}
+            </span>
+            <span className="ml-auto rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold">
+              {foodItemCount} ítem{foodItemCount === 1 ? '' : 's'}
+            </span>
+          </header>
+
+          <ul className="divide-y divide-line-soft bg-surface">
+            {food.map(({ item, index }) => (
+              <li key={index} className="flex items-start gap-3 px-3 py-3">
+                <span className="flex h-9 min-w-9 shrink-0 items-center justify-center rounded-lg bg-brand px-1.5 text-sm font-black text-ink">
+                  ×{item.quantity}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-base font-bold leading-snug text-ink sm:text-lg">
+                    {item.name}
+                  </p>
+                  {(item.modifiers?.length ?? 0) > 0 && (
+                    <p className="mt-1 text-sm font-semibold leading-snug text-brand-ink">
+                      {summarizeModifiers(item.modifiers)}
+                    </p>
+                  )}
+                  {item.notes && (
+                    <p className="mt-1 flex items-start gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs font-semibold leading-snug text-amber-800">
+                      <StickyNote className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                      {item.notes}
+                    </p>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
-      <div className="bg-slate-50 rounded-lg p-3">
-        <div className="flex items-center gap-2 mb-2">
-          <UtensilsCrossed className="w-3.5 h-3.5 text-slate-400" />
-          <span className="text-[10px] font-bold text-slate-500 uppercase">
-            {drinkItems.length > 0 ? 'Comida' : 'Pedido'}
-          </span>
+      {canceledItems.length > 0 && (
+        <div className="mx-4 mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+            <XCircle className="h-3 w-3" aria-hidden="true" />
+            Cancelado
+          </p>
+          <ul className="mt-1 space-y-1">
+            {canceledItems.map(({ item, index }) => (
+              <li key={index} className="text-xs leading-snug text-slate-500">
+                <span className="line-through">
+                  {item.quantity}× {item.name}
+                </span>
+                {item.cancelReason ? ` · ${item.cancelReason}` : ''}
+              </li>
+            ))}
+          </ul>
         </div>
-        <div className="space-y-1.5">
-          {foodItems.map((item) => (
-            <div key={item.originalIndex} className="flex justify-between items-center">
-              <span className="text-sm text-slate-700">{item.name}</span>
-              <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[10px] font-bold">
-                x{item.quantity}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
+      )}
 
       {order.notes && (
-        <div className="bg-amber-50 rounded-lg p-3 border border-amber-100">
-          <div className="flex items-center gap-2 mb-1">
-            <MessageSquare className="w-3.5 h-3.5 text-amber-500" />
-            <span className="text-[10px] font-bold text-amber-600 uppercase">Anotaciones</span>
-          </div>
-          <p className="text-sm text-slate-700">{order.notes}</p>
+        <div className="mx-4 mt-2 rounded-xl border border-brand/30 bg-brand-soft/60 px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-brand-ink">
+            <MessageSquare className="h-3 w-3" aria-hidden="true" />
+            Nota de la comanda
+          </p>
+          <p className="mt-1 text-sm leading-snug text-ink">{order.notes}</p>
         </div>
       )}
 
-      <div>
-        <p className="text-[10px] font-bold text-slate-500 uppercase mb-2">Estado del pedido</p>
-        
-        <div className="bg-slate-200 rounded-full h-1.5 overflow-hidden mb-2">
-          <div 
-            className={`h-full ${statusConfig.accent} transition-all duration-300`}
-            style={{ width: `${statusConfig.progress}%` }}
-          />
+      {drinks.length > 0 && (
+        <div className="mx-4 mt-2 rounded-xl border border-amber-200 bg-amber-50/70 p-2.5">
+          <div className="flex items-center gap-1.5">
+            <Coffee className="h-3.5 w-3.5 text-amber-600" aria-hidden="true" />
+            <span className="text-[10px] font-bold uppercase tracking-wide text-amber-700">
+              Bebidas
+            </span>
+            <span className="ml-auto rounded-full bg-white/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+              {deliveredDrinks}/{drinks.length} entregadas
+            </span>
+          </div>
+
+          <ul className="mt-1.5 space-y-1">
+            {drinks.map(({ item, index }) => {
+              const delivered = isDelivered(index);
+              const busy = delivering.has(index);
+              return (
+                <li key={index}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={delivered}
+                    aria-label={`${delivered ? 'Desmarcar' : 'Marcar'} ${item.name} como entregada`}
+                    onClick={() => void toggleDrink(index)}
+                    disabled={!isDrinkEditable || busy}
+                    className={`flex w-full items-start gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong focus-visible:ring-offset-1 disabled:cursor-default ${
+                      delivered
+                        ? 'border-positive/30 bg-positive-soft'
+                        : 'border-line bg-surface hover:border-amber-300'
+                    }`}
+                  >
+                    <span
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${
+                        delivered
+                          ? 'border-positive bg-positive text-white'
+                          : 'border-amber-300 bg-white'
+                      } ${busy ? 'opacity-60' : ''}`}
+                    >
+                      {busy ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : delivered ? (
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                      ) : null}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span
+                        className={`flex items-center gap-2 text-sm font-medium ${
+                          delivered ? 'text-positive' : 'text-ink'
+                        }`}
+                      >
+                        <span className={`truncate ${delivered ? 'line-through' : ''}`}>
+                          {item.name}
+                        </span>
+                        <span className="ml-auto shrink-0 rounded bg-white/70 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+                          ×{item.quantity}
+                        </span>
+                      </span>
+                      {(item.modifiers?.length ?? 0) > 0 && (
+                        <span
+                          className={`mt-0.5 block text-[11px] ${
+                            delivered ? 'text-positive/70' : 'text-brand-ink'
+                          }`}
+                        >
+                          {summarizeModifiers(item.modifiers)}
+                        </span>
+                      )}
+                      {item.notes && (
+                        <span className="mt-0.5 block text-[11px] italic leading-snug text-ink-soft">
+                          “{item.notes}”
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
-        
-        <div className="flex justify-between text-[10px]">
-          <div className="text-center flex-1">
-            <p className={`font-bold ${order.status === 'received' || order.status === 'processing' || order.status === 'finished' ? 'text-indigo-600' : 'text-slate-400'}`}>Recibido</p>
-            <p className="text-slate-400">{timeInStatus.received}</p>
-          </div>
-          <div className="text-center flex-1">
-            <p className={`font-bold ${order.status === 'processing' || order.status === 'finished' ? 'text-indigo-600' : 'text-slate-400'}`}>En progreso</p>
-            <p className="text-slate-400">{timeInStatus.processing || '-'}</p>
-          </div>
-          <div className="text-center flex-1">
-            <p className={`font-bold ${order.status === 'finished' ? 'text-teal-600' : 'text-slate-400'}`}>Finalizado</p>
-          </div>
-        </div>
-        {(order.startedByName || order.finishedByName) && (
-          <p className="text-[11px] text-slate-400 mt-2 text-center">
-            {order.startedByName ? `Iniciado por ${order.startedByName}` : ''}
-            {order.startedByName && order.finishedByName ? ' · ' : ''}
-            {order.finishedByName ? `Finalizado por ${order.finishedByName}` : ''}
+      )}
+
+      {order.status === 'canceled' && order.cancelReason && (
+        <div className="mx-4 mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2">
+          <p className="text-[10px] font-bold uppercase tracking-wide text-rose-600">
+            Motivo de cancelación
           </p>
+          <p className="mt-0.5 text-sm leading-snug text-rose-800">
+            {order.cancelReason}
+          </p>
+        </div>
+      )}
+
+      <div className="mt-auto px-4 pb-4 pt-3">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-ink-muted">
+          <span className="flex items-center gap-1">
+            <Clock className="h-3 w-3" aria-hidden="true" />
+            {stageLabel}
+          </span>
+          <span className="flex items-center gap-2">
+            {order.status === 'processing' && order.startedByName && (
+              <span>Inició {order.startedByName}</span>
+            )}
+            {order.status === 'processing' && pendingDrinks > 0 && (
+              <span className="font-semibold text-amber-600">
+                {pendingDrinks} bebida{pendingDrinks > 1 ? 's' : ''} pendiente
+                {pendingDrinks > 1 ? 's' : ''}
+              </span>
+            )}
+          </span>
+        </div>
+
+        {order.status === 'received' && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void changeStatus('processing')}
+              disabled={statusBusy}
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-brand px-3 py-2.5 text-sm font-bold text-ink transition-colors hover:bg-brand-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong focus-visible:ring-offset-2 disabled:opacity-60"
+            >
+              {statusBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <ChefHat className="h-4 w-4" aria-hidden="true" />
+              )}
+              Empezar
+            </button>
+            <button
+              type="button"
+              onClick={() => setCancelOpen(true)}
+              disabled={statusBusy}
+              aria-label="Cancelar pedido"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Cancelar</span>
+            </button>
+          </div>
+        )}
+
+        {order.status === 'processing' && (
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void changeStatus('finished')}
+              disabled={statusBusy}
+              className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-positive px-3 py-2.5 text-sm font-bold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-positive focus-visible:ring-offset-2 disabled:opacity-60"
+            >
+              {statusBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              )}
+              Marcar listo
+            </button>
+            <button
+              type="button"
+              onClick={() => setCancelOpen(true)}
+              disabled={statusBusy}
+              aria-label="Cancelar pedido"
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+              <span className="hidden sm:inline">Cancelar</span>
+            </button>
+          </div>
+        )}
+
+        {order.status === 'finished' && (
+          <div className="flex items-center justify-center gap-2 rounded-xl bg-positive-soft py-2.5 text-sm font-bold text-positive">
+            <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+            Listo para servir
+          </div>
+        )}
+
+        {order.status === 'canceled' && (
+          <div className="flex items-center justify-center gap-2 rounded-xl bg-slate-100 py-2.5 text-sm font-bold text-slate-500">
+            <XCircle className="h-4 w-4" aria-hidden="true" />
+            Pedido cancelado
+          </div>
         )}
       </div>
-
-      {order.status === 'received' && (
-        <div className="flex gap-2 mt-auto">
-          <button
-            type="button"
-            onClick={() => onStatusChange(order.id, 'processing')}
-            className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold text-sm transition-all duration-150 hover:shadow-lg hover:shadow-indigo-600/20"
-          >
-            Iniciar
-          </button>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="px-3 py-2.5 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded-lg text-sm transition-colors"
-          >
-            Cancelar
-          </button>
-        </div>
-      )}
-
-      {order.status === 'processing' && (
-        <div className="flex gap-2 mt-auto">
-          <button
-            type="button"
-            onClick={() => onStatusChange(order.id, 'finished')}
-            className="flex-1 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-lg font-semibold text-sm transition-all duration-150 hover:shadow-lg hover:shadow-teal-600/20"
-          >
-            Finalizar
-          </button>
-          <button
-            type="button"
-            onClick={handleCancel}
-            className="px-3 py-2.5 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded-lg text-sm transition-colors"
-          >
-            Cancelar
-          </button>
-        </div>
-      )}
-
-      {order.status === 'finished' && (
-        <div className="text-center text-teal-600 font-semibold text-sm mt-auto py-2 bg-teal-50 rounded-lg">
-          Pedido completado
-        </div>
-      )}
-
-      {order.status === 'canceled' && (
-        <div className="text-center text-slate-500 font-semibold text-sm mt-auto py-2 bg-slate-100 rounded-lg">
-          Pedido cancelado
-        </div>
-      )}
 
       {cancelOpen && (
         <ConfirmDialog
           open
-          title={`Cancelar pedido #${String(orderNumber).padStart(3, '0')}`}
+          title={`Cancelar pedido #${displayNumber}`}
           message="Se quita de la cuenta de la mesa. El motivo queda registrado para auditoría."
           inputLabel="Motivo"
           inputPlaceholder="Ej. el cliente se fue, error de carga…"
@@ -413,10 +539,10 @@ export function OrderCard({ order, orderNumber, onStatusChange, onItemDelivered 
           onCancel={() => setCancelOpen(false)}
           onConfirm={(reason) => {
             setCancelOpen(false);
-            onStatusChange(order.id, 'canceled', reason.trim() || undefined);
+            void changeStatus('canceled', reason.trim() || undefined);
           }}
         />
       )}
-    </div>
+    </article>
   );
-}
+});

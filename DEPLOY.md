@@ -82,6 +82,17 @@ Configuración → Personal.
   y alertar si falla 2 veces seguidas.
 
 ## Notas
+- La identidad del local (nombre y logo) se configura una vez en
+  Configuración → Marca. Login, panel, PWA, favicon y tarjetas QR usan esa
+  marca automáticamente: no hay que editar código por cliente.
+- El footer del menú y la carta pública muestra “Desarrollado con tecnología
+  de Lumen”. Se controla con `SHOW_VENDOR_CREDIT`, `VENDOR_NAME` y
+  `VENDOR_URL` (la landing de contacto). Si `VENDOR_URL` queda vacío, se
+  muestra el texto sin link.
+- Los números de mesa ahora son únicos por local, no por zona. Si una base
+  vieja tiene números repetidos entre zonas, la migración conserva el más
+  antiguo y renumera los demás por encima del máximo. Las cuentas abiertas se
+  actualizan, pero hay que **reimprimir los QR de las mesas renumeradas**.
 - La app usa `pg` (TCP) contra cualquier Postgres: sirve el Postgres de
   Dokploy/compose y también Neon. En Neon la URL debe incluir `sslmode=require`.
 - La migración incluye las tablas de Better Auth en `src/lib/schema.sql`.
@@ -98,3 +109,25 @@ Configuración → Personal.
   por cliente nuevo.
 - Alternativa sin panel: `docker-compose.cliente.yml` + Caddy como proxy
   (ver ese archivo).
+
+## 7. Fotos en S3 / Cloudflare R2 (opcional)
+Sin estas variables las fotos se guardan como data URLs en Postgres (siguen
+funcionando, pero agrandan la base y los backups). Con storage configurado,
+las subidas nuevas van al bucket y en la base solo queda la URL.
+
+Variables:
+- `S3_ENDPOINT` (R2: `https://<cuenta>.r2.cloudflarestorage.com`; S3: vacío)
+- `S3_REGION` (`auto` para R2, región real para S3)
+- `S3_BUCKET`
+- `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY`
+- `S3_PUBLIC_URL` (dominio público del bucket o CDN, sin `/` final)
+- `S3_FORCE_PATH_STYLE=1` solo para MinIO u compatibles que lo requieran.
+
+Checklist del bucket:
+1. El bucket debe permitir lectura pública de objetos (o servirse por CDN).
+2. Configurar CORS para el dominio del restaurante con `GET`/`HEAD`.
+   Es necesario para descargar las tarjetas QR en PNG con logo.
+3. Probar subir una foto desde Configuración → Menú y verificar que la imagen
+   pública abre por HTTPS.
+4. Para migrar data URLs existentes a storage:
+   `npm run migrate:images` (idempotente; ejecutar con las mismas variables).

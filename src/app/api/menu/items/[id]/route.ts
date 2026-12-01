@@ -3,6 +3,7 @@ import { menuStore } from '@/lib/menu-store';
 import { requireAccess, requireAdmin } from '@/lib/access';
 import { validateItemFields } from '@/lib/menu-validation';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
+import { deleteStoredImage, resolveMenuImage } from '@/lib/storage';
 
 export async function PUT(
   request: NextRequest,
@@ -33,20 +34,59 @@ export async function PUT(
     }
     const userId = access.restaurantId;
 
+    let nextImageUrl: string | undefined;
+    if (body.imageUrl !== undefined) {
+      if (body.imageUrl === null || body.imageUrl === '') {
+        nextImageUrl = '';
+      } else if (typeof body.imageUrl === 'string') {
+        try {
+          nextImageUrl = await resolveMenuImage(userId, body.imageUrl);
+        } catch (error) {
+          return NextResponse.json(
+            {
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'No se pudo procesar la imagen del producto.',
+            },
+            { status: 400 },
+          );
+        }
+      } else {
+        return NextResponse.json({ error: 'Imagen inválida' }, { status: 400 });
+      }
+    }
+
+    const previousImage =
+      nextImageUrl !== undefined
+        ? await menuStore.getItemImage(id, userId)
+        : undefined;
+
     const item = await menuStore.updateItem(id, userId, {
       name: body.name,
       price: body.price,
       categoryId: body.categoryId,
       available: body.available,
-      imageUrl: body.imageUrl,
+      imageUrl: nextImageUrl,
       description: body.description,
       ingredients: body.ingredients,
       tags: body.tags,
       featured: body.featured,
+      optionGroups: body.optionGroups,
+      stock: body.stock,
+      schedule: body.schedule,
     });
 
     if (!item) {
       return NextResponse.json({ error: 'Item not found' }, { status: 404 });
+    }
+
+    if (
+      nextImageUrl !== undefined &&
+      previousImage &&
+      previousImage !== nextImageUrl
+    ) {
+      await deleteStoredImage(previousImage);
     }
 
     revalidatePublicMenu(userId);

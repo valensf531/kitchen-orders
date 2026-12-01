@@ -2,8 +2,8 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
 import { signIn } from '@/lib/auth-client';
+import { useInstanceBranding } from '@/hooks/use-instance-branding';
 import {
   ArrowRight,
   Banknote,
@@ -33,6 +33,9 @@ export default function SignInPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const branding = useInstanceBranding();
+  const brandName = branding.name || 'Restaurante';
+  const brandInitial = brandName.charAt(0).toUpperCase();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -74,17 +77,21 @@ export default function SignInPage() {
         <div className="relative">
           <div className="flex items-center gap-3">
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#fff8ec] p-1 shadow-lg shadow-black/20">
-              <Image
-                src="/logo.png"
-                alt="Lumen"
-                width={36}
-                height={36}
-                className="h-9 w-9 rounded-xl object-cover"
-                priority
-              />
+              {branding.logoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element -- logo del local (data URL o externo); next/image no aplica.
+                <img
+                  src={branding.logoUrl}
+                  alt={brandName}
+                  className="h-9 w-9 rounded-xl object-contain"
+                />
+              ) : (
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-lg font-black text-ink">
+                  {brandInitial}
+                </span>
+              )}
             </span>
-            <div>
-              <p className="text-[10px] font-bold uppercase tracking-[0.24em] text-brand">Lumen</p>
+            <div className="min-w-0">
+              <p className="truncate text-[10px] font-bold uppercase tracking-[0.24em] text-brand">{brandName}</p>
               <p className="text-sm font-medium text-white/60">Gestión de pedidos</p>
             </div>
           </div>

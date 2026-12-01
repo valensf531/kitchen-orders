@@ -37,11 +37,11 @@ class TableStore {
     const sql = getSql();
     
     const existing = await sql`
-      SELECT * FROM tables WHERE number = ${input.number} AND zone = ${input.zone} AND user_id = ${userId}
+      SELECT * FROM tables WHERE number = ${input.number} AND user_id = ${userId} LIMIT 1
     `;
     
     if (existing.length > 0) {
-      throw new Error(`Ya existe una mesa con el número ${input.number} en esta zona`);
+      throw new Error(`Ya existe una mesa con el número ${input.number} en el local`);
     }
     
     const id = `TBL-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
@@ -119,11 +119,11 @@ class TableStore {
     
     if (input.number !== undefined && input.number !== table.number) {
       const existing = await sql`
-        SELECT * FROM tables WHERE number = ${input.number} AND zone = ${table.zone} AND id != ${id} AND user_id = ${userId}
+        SELECT * FROM tables WHERE number = ${input.number} AND id != ${id} AND user_id = ${userId} LIMIT 1
       `;
       
       if (existing.length > 0) {
-        throw new Error(`Ya existe una mesa con el número ${input.number} en esta zona`);
+        throw new Error(`Ya existe una mesa con el número ${input.number} en el local`);
       }
     }
     

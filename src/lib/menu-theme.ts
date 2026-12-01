@@ -32,8 +32,8 @@ export const MENU_THEME_PRESETS: {
   theme: MenuTheme;
 }[] = [
   {
-    id: 'lumen',
-    name: 'Lumen',
+    id: 'clasico',
+    name: 'Clásico',
     description: 'Verde y ámbar cálido',
     theme: DEFAULT_MENU_THEME,
   },
@@ -182,15 +182,27 @@ export function mixHex(a: string, b: string, weight: number): string {
 }
 
 /* Blanco o grafito según el contraste del fondo, para texto sobre acentos. */
-export function getContrastColor(hex: string): '#ffffff' | '#111827' {
+function relativeLuminance(hex: string): number {
   const [red, green, blue] = hexToRgb(hex).map((channel) => {
     const value = channel / 255;
     return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   });
-  const luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
-  const contrastWithWhite = 1.05 / (luminance + 0.05);
-  const contrastWithBlack = (luminance + 0.05) / 0.05;
-  return contrastWithWhite >= contrastWithBlack ? '#ffffff' : '#111827';
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+}
+
+/* Relación de contraste WCAG entre dos colores (1 a 21). */
+export function contrastRatio(a: string, b: string): number {
+  const first = relativeLuminance(a);
+  const second = relativeLuminance(b);
+  const lighter = Math.max(first, second);
+  const darker = Math.min(first, second);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+export function getContrastColor(hex: string): '#ffffff' | '#111827' {
+  return contrastRatio(hex, '#ffffff') >= contrastRatio(hex, '#111827')
+    ? '#ffffff'
+    : '#111827';
 }
 
 export function themeStyle(theme: MenuTheme): CSSProperties {

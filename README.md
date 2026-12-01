@@ -24,6 +24,7 @@ Abrí [http://localhost:3000](http://localhost:3000).
 | `npm test` | Tests unitarios (Vitest + PGlite) |
 | `npm run lint` / `npm run typecheck` | ESLint / TypeScript |
 | `npm run migrate` | Aplica `src/lib/schema.sql` (app + Better Auth) |
+| `npm run migrate:images` | Sube fotos/logo existentes de data URLs a S3/R2 |
 | `npm run create-owner -- ...` | Alta del dueño de un restaurante |
 | `npm run db:backup` | Backup con `pg_dump` en `backups/` |
 | `npm run db:restore -- --file <dump> --yes` | Restore destructivo |

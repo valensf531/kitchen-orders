@@ -493,7 +493,7 @@ export function MenuV2View() {
     setCart([]);
   };
 
-  const initial = (branding.name || 'Lumen').trim().charAt(0).toUpperCase();
+  const initial = (branding.name || 'Restaurante').trim().charAt(0).toUpperCase();
 
   return (
     <main className="relative min-h-dvh overflow-x-hidden bg-[#f4efe5] text-[#201b16]">
@@ -536,7 +536,7 @@ export function MenuV2View() {
                 </span>
               )}
               <div className="min-w-0">
-                <p className="truncate text-sm font-semibold">{branding.name || 'Lumen'}</p>
+                <p className="truncate text-sm font-semibold">{branding.name || 'Restaurante'}</p>
                 <p className="text-[9px] font-bold uppercase tracking-[0.22em] text-[#d6b98c]">
                   Vista previa de diseño
                 </p>

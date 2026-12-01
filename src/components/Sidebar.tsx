@@ -15,16 +15,19 @@ import {
   Flame,
   CheckCircle,
   XCircle,
+  LayoutGrid,
+  Inbox,
   Menu,
   X,
   Settings, Banknote,
   BarChart3,
   Loader2
 } from 'lucide-react';
-import Image from 'next/image';
+import { KITCHEN_TABS, type KitchenTab } from '@/lib/kitchen';
+import { useInstanceBranding } from '@/hooks/use-instance-branding';
 
 export type SidebarSection = 'kitchen' | 'dining' | 'cashier' | 'stats' | 'settings';
-export type KitchenTab = 'active' | 'received' | 'processing' | 'finished' | 'canceled';
+export type { KitchenTab } from '@/lib/kitchen';
 export type DiningTab = string;
 
 interface SidebarProps {
@@ -41,13 +44,13 @@ interface SidebarProps {
   canceledCount: number;
 }
 
-const kitchenTabs = [
-  { id: 'active' as KitchenTab, label: 'Activos', icon: Flame },
-  { id: 'received' as KitchenTab, label: 'Recibidos', icon: Flame },
-  { id: 'processing' as KitchenTab, label: 'En Progreso', icon: Flame },
-  { id: 'finished' as KitchenTab, label: 'Finalizados', icon: CheckCircle },
-  { id: 'canceled' as KitchenTab, label: 'Cancelados', icon: XCircle },
-];
+const KITCHEN_TAB_ICONS: Record<KitchenTab, typeof ChefHat> = {
+  active: LayoutGrid,
+  received: Inbox,
+  processing: Flame,
+  finished: CheckCircle,
+  canceled: XCircle,
+};
 
 interface SidebarContentProps {
   session: { user?: { name?: string | null; email?: string | null } } | null;
@@ -102,21 +105,29 @@ function SidebarContent({
   roleLabel,
 }: SidebarContentProps) {
   const counts = { active: activeOrdersCount, received: receivedCount, processing: processingCount, finished: finishedCount, canceled: canceledCount };
+  const branding = useInstanceBranding();
+  const brandName = branding.name || 'Restaurante';
+  const initial = brandName.charAt(0).toUpperCase();
 
   return (
     <div className="flex flex-col h-full bg-white">
       <div className="p-4 border-b border-slate-200">
         <div className="flex items-center gap-3">
-          <Image 
-            src="/logo.png" 
-            alt="Lumen Logo" 
-            width={44}
-            height={44}
-            className="w-11 h-11 rounded-xl"
-          />
-          <div>
-            <h1 className="text-lg font-bold text-slate-800 tracking-tight">Lumen</h1>
-            <p className="text-[10px] text-slate-500 uppercase tracking-widest font-medium">Restaurant</p>
+          {branding.logoUrl ? (
+            // eslint-disable-next-line @next/next/no-img-element -- logo del local (data URL o externo); next/image no aplica.
+            <img
+              src={branding.logoUrl}
+              alt={brandName}
+              className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-contain"
+            />
+          ) : (
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-lg font-black text-teal-700">
+              {initial}
+            </span>
+          )}
+          <div className="min-w-0">
+            <h1 className="truncate text-lg font-bold text-slate-800 tracking-tight">{brandName}</h1>
+            <p className="text-[10px] text-slate-500 uppercase tracking-widest font-medium">Gestión de pedidos</p>
           </div>
         </div>
       </div>
@@ -149,8 +160,8 @@ function SidebarContent({
         
         {kitchenExpanded && (
           <div className="ml-3 pl-3 border-l border-slate-200 space-y-0.5">
-            {kitchenTabs.map((tab) => {
-              const Icon = tab.icon;
+            {KITCHEN_TABS.map((tab) => {
+              const Icon = KITCHEN_TAB_ICONS[tab.id];
               const isActive = activeSection === 'kitchen' && activeKitchenTab === tab.id;
               const count = counts[tab.id];
               return (
@@ -322,7 +333,7 @@ export function Sidebar({
   canceledCount,
 }: SidebarProps) {
   const { data: session } = useSession();
-  const { isAdmin, isKitchen, role } = useAccess();
+  const { isAdmin, isKitchen, role, loaded: accessLoaded } = useAccess();
   const [kitchenExpanded, setKitchenExpanded] = useState(true);
   const [diningExpanded, setDiningExpanded] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -330,6 +341,13 @@ export function Sidebar({
   const [loadingZones, setLoadingZones] = useState(true);
 
   useEffect(() => {
+    /* Cocina no usa zonas: evitamos ese polling en tablets de cocina. */
+    if (!accessLoaded) return;
+    if (isKitchen) {
+      setLoadingZones(false);
+      return;
+    }
+
     let active = true;
     const fetchZones = async () => {
       try {
@@ -351,7 +369,7 @@ export function Sidebar({
       active = false;
       clearInterval(interval);
     };
-  }, []);
+  }, [accessLoaded, isKitchen]);
 
   const handleSignOut = async () => {
     try {

@@ -1,5 +1,6 @@
 import { getSql } from '@/lib/db';
 import {
+  DEFAULT_MENU_THEME,
   normalizeMenuTheme,
   type CustomMenuTheme,
   type MenuTheme,
@@ -17,6 +18,14 @@ export interface Branding {
   currencyCode: string;
   currencySymbol: string;
   updatedAt: string;
+}
+
+/* Marca pública de la instancia: lo único que puede ver alguien antes de
+   iniciar sesión (login, PWA y favicon). No expone datos del restaurante. */
+export interface InstanceBranding {
+  name: string;
+  logoUrl: string | null;
+  themePrimary: string;
 }
 
 export const MAX_BRANDING_NAME = 80;
@@ -53,10 +62,16 @@ export function validateBranding(input: { name?: unknown; logoUrl?: unknown }): 
   }
   const logoUrl = input.logoUrl;
   if (logoUrl !== undefined && logoUrl !== null && logoUrl !== '') {
-    if (typeof logoUrl !== 'string' || !logoUrl.startsWith('data:image/')) {
+    if (
+      typeof logoUrl !== 'string' ||
+      !(
+        logoUrl.startsWith('data:image/') ||
+        /^https?:\/\//i.test(logoUrl)
+      )
+    ) {
       return 'El logo debe ser una imagen';
     }
-    if (logoUrl.length > MAX_LOGO_CHARS) {
+    if (logoUrl.startsWith('data:image/') && logoUrl.length > MAX_LOGO_CHARS) {
       return 'El logo es demasiado grande (máx. ~500KB)';
     }
   }
@@ -147,6 +162,30 @@ class BrandingStore {
     `;
     if (rows.length === 0) return null;
     return mapRow(rows[0] as BrandingRow);
+  }
+
+  /* En este modelo hay una instancia por restaurante: la primera fila de
+     configuración es la marca del local. */
+  async getInstanceBranding(): Promise<InstanceBranding | null> {
+    const sql = getSql();
+    await this.ensureSettingsColumns();
+    const rows = await sql`
+      SELECT name, logo_url, theme_primary
+      FROM restaurant_settings
+      ORDER BY created_at ASC
+      LIMIT 1
+    `;
+    if (rows.length === 0) return null;
+    const row = rows[0] as {
+      name: string | null;
+      logo_url: string | null;
+      theme_primary: string | null;
+    };
+    return {
+      name: row.name ?? '',
+      logoUrl: row.logo_url ?? null,
+      themePrimary: row.theme_primary || DEFAULT_MENU_THEME.primary,
+    };
   }
 
   async upsert(

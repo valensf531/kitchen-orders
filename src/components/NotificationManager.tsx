@@ -1,98 +1,116 @@
 'use client';
 
-import { Order } from '@/types/order';
-import { useEffect, useState, useRef } from 'react';
-import { AlertTriangle, X, Clock } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, Clock, X } from 'lucide-react';
+import type { Order } from '@/types/order';
+import { KITCHEN_CRITICAL_MINUTES, getMinutesSince } from '@/lib/kitchen';
+import { getOrderDisplayNumber } from '@/lib/order-number';
+import { useNow } from '@/hooks/use-now';
+import { useInstanceBranding } from '@/hooks/use-instance-branding';
 
 interface NotificationManagerProps {
   orders: Order[];
 }
 
-function getOverdueOrders(orders: Order[]): Order[] {
-  const now = new Date();
-  return orders.filter(order => {
-    if (order.status === 'finished' || order.status === 'canceled') return false;
-    const createdAt = new Date(order.createdAt);
-    const diffMins = (now.getTime() - createdAt.getTime()) / 60000;
-    return diffMins >= 25;
-  });
-}
-
 export function NotificationManager({ orders }: NotificationManagerProps) {
-  const [overdueOrders, setOverdueOrders] = useState<Order[]>([]);
+  const now = useNow(15000);
+  const branding = useInstanceBranding();
+  const brandName = branding.name || 'Restaurante';
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
-  const hasNotifiedRef = useRef<Set<string>>(new Set());
+  const hasNotifiedRef = useRef<Set<string> | null>(null);
+
+  const overdueOrders = useMemo(
+    () =>
+      orders.filter((order) => {
+        if (order.status !== 'received' && order.status !== 'processing') return false;
+        return getMinutesSince(order.createdAt, now) >= KITCHEN_CRITICAL_MINUTES;
+      }),
+    [orders, now],
+  );
 
   useEffect(() => {
-    const interval = setInterval(() => {
-      const overdue = getOverdueOrders(orders);
-      /* Evita re-renderizar cada segundo si la lista de vencidos no cambió. */
-      setOverdueOrders(prev =>
-        prev.length === overdue.length && prev.every((order, index) => order.id === overdue[index].id)
-          ? prev
-          : overdue,
-      );
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [orders]);
-
-  useEffect(() => {
-    const newOverdue = overdueOrders.filter(o => !hasNotifiedRef.current.has(o.id));
-    
-    if (newOverdue.length > 0 && 'Notification' in window) {
-      if (Notification.permission === 'granted') {
-        new Notification('Lumen Kitchen - Alerta', {
-          body: `${newOverdue.length} pedido${newOverdue.length > 1 ? 's' : ''} esperando más de 25 minutos!`,
-          icon: '/logo.png',
-          tag: 'kitchen-alert',
-        });
-        newOverdue.forEach(o => hasNotifiedRef.current.add(o.id));
-      }
+    /* La primera pasada solo registra lo que ya estaba vencido: abrir la app
+       no debe disparar notificaciones de pedidos viejos. */
+    if (hasNotifiedRef.current === null) {
+      hasNotifiedRef.current = new Set(overdueOrders.map((order) => order.id));
+      return;
     }
-  }, [overdueOrders]);
 
-  const visibleOverdue = overdueOrders.filter(o => !dismissed.has(o.id));
+    const notified = hasNotifiedRef.current;
+    const newOverdue = overdueOrders.filter((order) => !notified.has(order.id));
+    if (newOverdue.length === 0) return;
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification(`${brandName} - Alerta`, {
+        body: `${newOverdue.length} pedido${
+          newOverdue.length > 1 ? 's' : ''
+        } esperando más de ${KITCHEN_CRITICAL_MINUTES} minutos`,
+        icon: '/api/public/branding/icon',
+        tag: 'kitchen-alert',
+      });
+    }
+    newOverdue.forEach((order) => notified.add(order.id));
+  }, [brandName, overdueOrders]);
+
+  const visibleOverdue = overdueOrders.filter((order) => !dismissed.has(order.id));
 
   if (visibleOverdue.length === 0) return null;
 
   return (
-    <div className="fixed bottom-24 right-4 left-4 sm:left-auto z-50 sm:max-w-sm toast-in">
-      <div className="bg-gradient-to-br from-red-600 to-red-700 text-white p-4 rounded-xl shadow-2xl shadow-red-500/30 border border-red-500/50 backdrop-blur-sm">
+    <div className="fixed inset-x-4 bottom-24 z-50 toast-in sm:left-auto sm:max-w-sm">
+      <div
+        role="alert"
+        className="rounded-2xl border border-rose-500/50 bg-gradient-to-br from-rose-600 to-rose-700 p-4 text-white shadow-2xl shadow-rose-500/30 backdrop-blur-sm"
+      >
         <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-white/20 flex items-center justify-center flex-shrink-0 animate-pulse">
-            <AlertTriangle className="w-5 h-5" />
+          <div className="flex h-10 w-10 flex-shrink-0 animate-pulse items-center justify-center rounded-lg bg-white/20">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-bold text-lg">¡Urgente!</p>
-            <p className="text-sm text-red-100">
-              {visibleOverdue.length} pedido{visibleOverdue.length > 1 ? 's' : ''} con más de 25 minutos
+          <div className="min-w-0 flex-1">
+            <p className="text-lg font-bold">¡Urgente!</p>
+            <p className="text-sm text-rose-100">
+              {visibleOverdue.length} pedido
+              {visibleOverdue.length > 1 ? 's' : ''} con más de{' '}
+              {KITCHEN_CRITICAL_MINUTES} minutos
             </p>
           </div>
-          <button 
-            onClick={() => setDismissed(prev => {
-              const next = new Set(prev);
-              visibleOverdue.forEach(o => next.add(o.id));
-              return next;
-            })}
+          <button
+            type="button"
+            onClick={() =>
+              setDismissed((previous) => {
+                const next = new Set(previous);
+                visibleOverdue.forEach((order) => next.add(order.id));
+                return next;
+              })
+            }
             aria-label="Cerrar notificación"
-            className="p-1.5 hover:bg-white/20 rounded-lg transition-colors focus-visible:ring-2 focus-visible:ring-white/50"
+            className="rounded-lg p-1.5 transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
           >
-            <X className="w-4 h-4" aria-hidden="true" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
-        
+
         <div className="mt-3 space-y-2">
-          {visibleOverdue.slice(0, 2).map(order => (
-            <div key={order.id} className="bg-white/10 backdrop-blur-sm rounded-lg p-2.5 flex items-center gap-2 border border-white/10">
-              <Clock className="w-4 h-4 text-red-200" />
-              <div className="flex-1 min-w-0">
-                <p className="text-sm font-medium truncate">Mesa {order.tableNumber}</p>
-                <p className="text-xs text-red-200">{order.items.length} artículo{order.items.length > 1 ? 's' : ''}</p>
+          {visibleOverdue.slice(0, 2).map((order) => (
+            <div
+              key={order.id}
+              className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/10 p-2.5 backdrop-blur-sm"
+            >
+              <Clock className="h-4 w-4 text-rose-200" aria-hidden="true" />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">
+                  #{getOrderDisplayNumber(order)}
+                  {order.tableNumber ? ` · Mesa ${order.tableNumber}` : ''}
+                </p>
+                <p className="text-xs text-rose-200">
+                  {order.items.length} artículo{order.items.length > 1 ? 's' : ''}
+                  {order.zone ? ` · ${order.zone.replace(/_/g, ' ')}` : ''}
+                </p>
               </div>
             </div>
           ))}
           {visibleOverdue.length > 2 && (
-            <p className="text-xs text-red-200 text-center">
+            <p className="text-center text-xs text-rose-200">
               +{visibleOverdue.length - 2} más
             </p>
           )}

@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { orderStore } from '@/lib/store';
-import { menuStore } from '@/lib/menu-store';
+import { menuStore, InsufficientStockError } from '@/lib/menu-store';
 import { requireAccess } from '@/lib/access';
 import { canCreateOrders } from '@/lib/permissions';
 import { tableStore } from '@/lib/table-store';
 import { resolveOrderItems } from '@/lib/pricing';
 import { revalidateStats } from '@/lib/stats-cache';
 import { logError } from '@/lib/log';
+import { withTransaction } from '@/lib/db';
+import { brandingStore } from '@/lib/branding-store';
+import { DEFAULT_TIMEZONE } from '@/lib/locale';
+import type { Table } from '@/types/table';
 
 export async function GET(request: NextRequest) {
   try {
@@ -65,13 +69,18 @@ export async function POST(request: NextRequest) {
        cargar items libres con precio numérico validado. */
     const menuItems = await menuStore.getItems(userId);
     const categories = await menuStore.getCategories(userId);
+    const branding = await brandingStore.getByUserId(userId).catch(() => null);
     const categoryKinds = new Map(categories.map((c) => [c.id, c.kind] as const));
-    const resolved = resolveOrderItems(menuItems, body.items, { strict: false, categoryKinds });
+    const resolved = resolveOrderItems(menuItems, body.items, {
+      strict: false,
+      categoryKinds,
+      timezone: branding?.timezone ?? DEFAULT_TIMEZONE,
+    });
     if (!resolved.ok) {
       return NextResponse.json({ error: resolved.error }, { status: 400 });
     }
 
-    let matchedTable;
+    let matchedTable: Table | undefined;
     if (body.tableNumber) {
       const tables = body.zone
         ? await tableStore.getByZone(userId, body.zone)
@@ -82,28 +91,50 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'La mesa no existe' }, { status: 400 });
       }
       if (matchedTable.status === 'available' || matchedTable.status === 'paid') {
-        await orderStore.closeTableAccount(userId, matchedTable.number, matchedTable.zone, {
-          tableId: matchedTable.id,
+        const hasOpen = await orderStore.hasOpenOrders(userId, {
+          id: matchedTable.id,
+          number: matchedTable.number,
+          zone: matchedTable.zone,
         });
+        if (hasOpen) {
+          return NextResponse.json(
+            { error: 'La mesa tiene una cuenta abierta. Cobrala o cancelala en Caja.' },
+            { status: 409 },
+          );
+        }
       }
     }
 
-    const order = await orderStore.create({
-      userId,
-      customerName:
-        typeof body.customerName === 'string' && body.customerName.trim()
-          ? body.customerName.trim().slice(0, 100)
-          : (access.name ?? 'Sin nombre'),
-      tableNumber: body.tableNumber,
-      tableId: matchedTable?.id,
-      items: resolved.items,
-      total: resolved.total,
-      source: body.source || 'api',
-      notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : undefined,
-      zone: body.zone,
-      createdBy: access.userId,
-      createdByName: access.name ?? undefined,
-    });
+    let order;
+    try {
+      order = await withTransaction(async (sql) => {
+        await menuStore.reserveStock(userId, resolved.items, sql);
+        return orderStore.create(
+          {
+            userId,
+            customerName:
+              typeof body.customerName === 'string' && body.customerName.trim()
+                ? body.customerName.trim().slice(0, 100)
+                : (access.name ?? 'Sin nombre'),
+            tableNumber: body.tableNumber,
+            tableId: matchedTable?.id,
+            items: resolved.items,
+            total: resolved.total,
+            source: body.source || 'api',
+            notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 300) : undefined,
+            zone: body.zone,
+            createdBy: access.userId,
+            createdByName: access.name ?? undefined,
+          },
+          sql,
+        );
+      });
+    } catch (error) {
+      if (error instanceof InsufficientStockError) {
+        return NextResponse.json({ error: error.message }, { status: 409 });
+      }
+      throw error;
+    }
 
     if (matchedTable) await tableStore.updateStatus(userId, matchedTable.id, 'occupied');
 
