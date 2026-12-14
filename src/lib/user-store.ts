@@ -1,4 +1,4 @@
-import { getSql } from '@/lib/db';
+import { getSql, withTransaction } from '@/lib/db';
 import { hashPassword } from 'better-auth/crypto';
 import { randomUUID } from 'node:crypto';
 
@@ -79,12 +79,13 @@ export async function linkStaff(
   ownerId: string,
   role: 'staff' | 'kitchen' = 'staff',
 ): Promise<void> {
-  const sql = getSql();
-  await sql`
-    UPDATE "user" SET role = ${role}, "ownerId" = ${ownerId} WHERE id = ${userId}
-  `;
-  /* Sesiones previas fuera: el vínculo rige desde el próximo request. */
-  await sql`DELETE FROM session WHERE "userId" = ${userId}`;
+  await withTransaction(async (sql) => {
+    await sql`
+      UPDATE "user" SET role = ${role}, "ownerId" = ${ownerId} WHERE id = ${userId}
+    `;
+    /* Sesiones previas fuera: el vínculo rige desde el próximo request. */
+    await sql`DELETE FROM session WHERE "userId" = ${userId}`;
+  });
 }
 
 /* Borra solo las sesiones (p. ej. la auto-creada al dar de alta personal). */
@@ -104,20 +105,21 @@ export async function createUserWithPassword(input: {
   role: 'admin' | 'staff' | 'kitchen';
   ownerId: string | null;
 }): Promise<{ id: string; name: string; email: string }> {
-  const sql = getSql();
   const id = randomUUID().replace(/-/g, '');
   const now = new Date().toISOString();
   const email = input.email.trim().toLowerCase();
   const hash = await hashPassword(input.password);
-  await sql`
-    INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", role, "ownerId")
-    VALUES (${id}, ${input.name}, ${email}, false, ${now}, ${now}, ${input.role}, ${input.ownerId})
-  `;
   const accountId = randomUUID().replace(/-/g, '');
-  await sql`
-    INSERT INTO account (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
-    VALUES (${accountId}, ${id}, 'credential', ${id}, ${hash}, ${now}, ${now})
-  `;
+  await withTransaction(async (sql) => {
+    await sql`
+      INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt", role, "ownerId")
+      VALUES (${id}, ${input.name}, ${email}, false, ${now}, ${now}, ${input.role}, ${input.ownerId})
+    `;
+    await sql`
+      INSERT INTO account (id, "accountId", "providerId", "userId", password, "createdAt", "updatedAt")
+      VALUES (${accountId}, ${id}, 'credential', ${id}, ${hash}, ${now}, ${now})
+    `;
+  });
   return { id, name: input.name, email };
 }
 
@@ -143,32 +145,34 @@ export async function setStaffPassword(
   ownerId: string,
   password: string,
 ): Promise<boolean> {
-  const sql = getSql();
-  const existing = await sql`
-    SELECT id FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId} LIMIT 1
-  `;
-  if (existing.length === 0) return false;
-
   const hash = await hashPassword(password);
   const now = new Date().toISOString();
-  await sql`
-    UPDATE account
-    SET password = ${hash}, "updatedAt" = ${now}
-    WHERE "userId" = ${userId} AND "providerId" = 'credential'
-  `;
-  await sql`DELETE FROM session WHERE "userId" = ${userId}`;
-  return true;
+  return withTransaction(async (sql) => {
+    const existing = await sql`
+      SELECT id FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId} LIMIT 1
+    `;
+    if (existing.length === 0) return false;
+
+    await sql`
+      UPDATE account
+      SET password = ${hash}, "updatedAt" = ${now}
+      WHERE "userId" = ${userId} AND "providerId" = 'credential'
+    `;
+    await sql`DELETE FROM session WHERE "userId" = ${userId}`;
+    return true;
+  });
 }
 
 /* Quita el acceso: borra sesiones, cuentas y usuario (cascada manual). */
 export async function deleteStaff(userId: string, ownerId: string): Promise<boolean> {
-  const sql = getSql();
-  const existing = await sql`
-    SELECT id FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId} LIMIT 1
-  `;
-  if (existing.length === 0) return false;
-  await sql`DELETE FROM session WHERE "userId" = ${userId}`;
-  await sql`DELETE FROM account WHERE "userId" = ${userId}`;
-  await sql`DELETE FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId}`;
-  return true;
+  return withTransaction(async (sql) => {
+    const existing = await sql`
+      SELECT id FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId} LIMIT 1
+    `;
+    if (existing.length === 0) return false;
+    await sql`DELETE FROM session WHERE "userId" = ${userId}`;
+    await sql`DELETE FROM account WHERE "userId" = ${userId}`;
+    await sql`DELETE FROM "user" WHERE id = ${userId} AND "ownerId" = ${ownerId}`;
+    return true;
+  });
 }

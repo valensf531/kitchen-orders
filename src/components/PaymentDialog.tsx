@@ -231,7 +231,7 @@ export function PaymentDialog({
   return (
     <>
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm sm:items-center sm:p-4"
       role="presentation"
       onClick={() => {
         if (!submitting) onClose();
@@ -241,7 +241,7 @@ export function PaymentDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="payment-dialog-title"
-        className="sheet-in flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-3xl"
+        className="sheet-in flex max-h-[92dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-surface shadow-2xl sm:max-h-[90vh] sm:rounded-3xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b p-4 sm:p-5">
@@ -252,13 +252,13 @@ export function PaymentDialog({
             <h2 id="payment-dialog-title" className="mt-1 truncate text-xl font-black sm:text-2xl">
               {target.title}
             </h2>
-            <p className="truncate text-sm text-slate-500">{target.subtitle}</p>
+            <p className="truncate text-sm text-ink-muted">{target.subtitle}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 disabled:opacity-50"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:bg-canvas-deep disabled:opacity-50"
             aria-label="Cerrar cobro"
             autoFocus
           >
@@ -270,14 +270,14 @@ export function PaymentDialog({
           className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)' }}
         >
-          <div className="mb-4 flex flex-wrap items-end justify-between gap-2 rounded-2xl border border-slate-200 bg-slate-50 p-3">
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-2 rounded-2xl border border-line bg-canvas-deep p-3">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+              <p className="text-xs font-semibold uppercase tracking-wide text-ink-muted">
                 Saldo pendiente
               </p>
-              <p className="text-2xl font-black text-slate-900">{money(remaining)}</p>
+              <p className="text-2xl font-black text-ink">{money(remaining)}</p>
             </div>
-            <p className="text-xs text-slate-500">
+            <p className="text-xs text-ink-muted">
               {target.orders.length} pedido{target.orders.length === 1 ? '' : 's'}
             </p>
           </div>
@@ -288,10 +288,10 @@ export function PaymentDialog({
               const orderRemaining = getOrderRemaining(order);
               const canCancelOrder = (order.paidAmount ?? 0) <= 0;
               return (
-                <div key={order.id} className="rounded-2xl border border-slate-200">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2.5">
+                <div key={order.id} className="rounded-2xl border border-line">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft px-3 py-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-800">
+                      <span className="font-bold text-ink">
                         Pedido #{getOrderDisplayNumber(order)}
                       </span>
                       <span
@@ -305,7 +305,7 @@ export function PaymentDialog({
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-slate-500">
+                      <span className="text-xs font-semibold text-ink-muted">
                         Saldo {money(orderRemaining)}
                       </span>
                       {canCancelOrder && (
@@ -322,7 +322,7 @@ export function PaymentDialog({
                     </div>
                   </div>
 
-                  <div className="divide-y divide-slate-100">
+                  <div className="divide-y divide-line-soft">
                     {entries.map((entry) => {
                       const key = itemKey(order.id, entry.index);
                       const selectedItem = selected.has(key);
@@ -353,7 +353,7 @@ export function PaymentDialog({
                                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 ${
                                   selectedItem
                                     ? 'border-emerald-600 bg-emerald-600 text-white'
-                                    : 'border-slate-300 bg-white'
+                                    : 'border-line bg-surface'
                                 }`}
                               >
                                 {selectedItem && <Check className="h-3 w-3" />}
@@ -365,14 +365,14 @@ export function PaymentDialog({
                               <span
                                 className={`block text-sm font-medium ${
                                   entry.canceled
-                                    ? 'text-slate-400 line-through'
-                                    : 'text-slate-700'
+                                    ? 'text-ink-muted line-through'
+                                    : 'text-ink-soft'
                                 }`}
                               >
                                 {entry.item.quantity}× {entry.item.name}
                               </span>
                               {(entry.item.modifiers?.length ?? 0) > 0 && (
-                                <span className="block text-[11px] text-slate-400">
+                                <span className="block text-[11px] text-ink-muted">
                                   {summarizeModifiers(entry.item.modifiers)}
                                 </span>
                               )}
@@ -382,19 +382,19 @@ export function PaymentDialog({
                                 </span>
                               )}
                               {entry.canceled && entry.item.cancelReason && (
-                                <span className="block text-[11px] text-slate-400">
+                                <span className="block text-[11px] text-ink-muted">
                                   Motivo: {entry.item.cancelReason}
                                 </span>
                               )}
                             </span>
                           </button>
 
-                          <span className="shrink-0 text-sm font-semibold text-slate-600">
+                          <span className="shrink-0 text-sm font-semibold text-ink-soft">
                             {money(entry.gross)}
                           </span>
 
                           {entry.canceled ? (
-                            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-bold uppercase text-slate-500">
+                            <span className="shrink-0 rounded-full bg-canvas-deep px-2 py-0.5 text-[9px] font-bold uppercase text-ink-muted">
                               Cancelado
                             </span>
                           ) : entry.paid ? (
@@ -411,7 +411,7 @@ export function PaymentDialog({
                                   name: entry.item.name,
                                 })
                               }
-                              className="shrink-0 rounded-lg p-1.5 text-slate-300 hover:bg-rose-50 hover:text-rose-500"
+                              className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-rose-50 hover:text-rose-500"
                               aria-label={`Cancelar ${entry.item.name}`}
                               title="Cancelar este ítem"
                             >
@@ -428,7 +428,7 @@ export function PaymentDialog({
           </div>
 
           <div className="mt-5">
-            <p className="mb-2 text-sm font-semibold text-slate-600">Forma de cobro</p>
+            <p className="mb-2 text-sm font-semibold text-ink-soft">Forma de cobro</p>
             <div className="grid grid-cols-3 gap-2" role="group" aria-label="Forma de cobro">
               {(
                 [
@@ -446,7 +446,7 @@ export function PaymentDialog({
                   className={`rounded-xl border px-2 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:text-sm ${
                     mode === value
                       ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
-                      : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                      : 'border-line text-ink-soft hover:bg-canvas-deep'
                   }`}
                 >
                   {label}
@@ -462,15 +462,15 @@ export function PaymentDialog({
           </div>
 
           {mode === 'items' && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-canvas-deep p-3">
               <div>
-                <p className="text-xs font-semibold text-slate-500">Ítems seleccionados</p>
-                <p className="font-bold text-slate-900">{money(selectedGross)}</p>
+                <p className="text-xs font-semibold text-ink-muted">Ítems seleccionados</p>
+                <p className="font-bold text-ink">{money(selectedGross)}</p>
               </div>
               <button
                 type="button"
                 onClick={toggleAll}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                className="rounded-lg border border-line bg-surface px-3 py-1.5 text-xs font-semibold text-ink-soft hover:bg-canvas-deep"
               >
                 {selectedEntries.length === unpaidEntries.length
                   ? 'Quitar selección'
@@ -480,10 +480,10 @@ export function PaymentDialog({
           )}
 
           {mode === 'amount' && (
-            <div className="mt-3 rounded-xl border border-slate-200 p-3">
+            <div className="mt-3 rounded-xl border border-line p-3">
               <label
                 htmlFor="payment-amount"
-                className="mb-1.5 block text-sm font-semibold text-slate-600"
+                className="mb-1.5 block text-sm font-semibold text-ink-soft"
               >
                 Monto de la cuenta a saldar
               </label>
@@ -492,21 +492,21 @@ export function PaymentDialog({
                 value={amountInput}
                 onChange={(event) => setAmountInput(event.target.value)}
                 inputMode="decimal"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-base text-slate-900 sm:text-sm"
+                className="w-full rounded-lg border border-line px-3 py-2.5 text-base text-ink sm:text-sm"
               />
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <Split className="h-3.5 w-3.5 text-slate-400" />
+                <Split className="h-3.5 w-3.5 text-ink-muted" />
                 {[2, 3, 4].map((parts) => (
                   <button
                     key={parts}
                     type="button"
                     onClick={() => setAmountInput(splitAmount(remaining, parts).toFixed(2))}
-                    className="rounded-full border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                    className="rounded-full border border-line px-2.5 py-1 text-xs font-semibold text-ink-soft hover:bg-canvas-deep"
                   >
                     ÷{parts}
                   </button>
                 ))}
-                <span className="text-[11px] text-slate-400">
+                <span className="text-[11px] text-ink-muted">
                   Cobra una parte y deja saldo.
                 </span>
               </div>
@@ -517,7 +517,7 @@ export function PaymentDialog({
             <div>
               <label
                 htmlFor="payment-discount"
-                className="mb-1.5 block text-sm font-semibold text-slate-600"
+                className="mb-1.5 block text-sm font-semibold text-ink-soft"
               >
                 Descuento
               </label>
@@ -527,13 +527,13 @@ export function PaymentDialog({
                 onChange={(event) => setDiscountInput(event.target.value)}
                 inputMode="decimal"
                 placeholder="0"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-base text-slate-900 sm:text-sm"
+                className="w-full rounded-lg border border-line px-3 py-2.5 text-base text-ink sm:text-sm"
               />
             </div>
             <div>
               <label
                 htmlFor="payment-tip"
-                className="mb-1.5 block text-sm font-semibold text-slate-600"
+                className="mb-1.5 block text-sm font-semibold text-ink-soft"
               >
                 Propina
               </label>
@@ -543,17 +543,17 @@ export function PaymentDialog({
                 onChange={(event) => setTipInput(event.target.value)}
                 inputMode="decimal"
                 placeholder="0"
-                className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-base text-slate-900 sm:text-sm"
+                className="w-full rounded-lg border border-line px-3 py-2.5 text-base text-ink sm:text-sm"
               />
             </div>
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-400">
+          <p className="mt-1.5 text-[11px] text-ink-muted">
             El descuento reduce lo que paga el cliente; el monto saldado es el
             que baja el saldo de la cuenta.
           </p>
 
           <div className="mt-4">
-            <p className="mb-2 text-sm font-semibold text-slate-600">Medio de pago</p>
+            <p className="mb-2 text-sm font-semibold text-ink-soft">Medio de pago</p>
             <div className="grid grid-cols-2 gap-2">
               {PAYMENT_METHODS.map((methodOption) => {
                 const Icon =
@@ -571,7 +571,7 @@ export function PaymentDialog({
                     className={`inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-sm font-semibold ${
                       method === methodOption
                         ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
-                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                        : 'border-line text-ink-soft hover:bg-canvas-deep'
                     }`}
                   >
                     <Icon className="h-4 w-4" />
@@ -600,24 +600,24 @@ export function PaymentDialog({
             </p>
           )}
 
-          <div className="mt-4 space-y-1.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm">
-            <div className="flex justify-between text-slate-600">
+          <div className="mt-4 space-y-1.5 rounded-2xl border border-line bg-canvas-deep p-3 text-sm">
+            <div className="flex justify-between text-ink-soft">
               <span>Este pago salda</span>
               <span>{money(gross)}</span>
             </div>
-            <div className="flex justify-between text-slate-600">
+            <div className="flex justify-between text-ink-soft">
               <span>Descuento</span>
               <span>- {money(amounts.discountAmount)}</span>
             </div>
-            <div className="flex justify-between text-slate-600">
+            <div className="flex justify-between text-ink-soft">
               <span>Propina</span>
               <span>+ {money(amounts.tipAmount)}</span>
             </div>
-            <div className="flex items-center justify-between border-t border-slate-200 pt-2 text-base font-black">
+            <div className="flex items-center justify-between border-t border-line pt-2 text-base font-black">
               <span>Total a cobrar</span>
               <span className="text-emerald-700">{money(amounts.totalCharged)}</span>
             </div>
-            <div className="flex justify-between text-xs text-slate-400">
+            <div className="flex justify-between text-xs text-ink-muted">
               <span>Saldo después del pago</span>
               <span>{money(remainingAfter)}</span>
             </div>

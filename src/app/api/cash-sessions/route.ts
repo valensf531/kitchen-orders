@@ -2,12 +2,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAccess } from '@/lib/access';
 import { canOperateTables } from '@/lib/permissions';
 import { cashSessionStore } from '@/lib/cash-session-store';
+import { paymentStore } from '@/lib/payment-store';
 import { logError } from '@/lib/log';
 
 const EMPTY_SUMMARY = {
   orders: 0,
   total: 0,
+  refundTotal: 0,
+  netTotal: 0,
   cashTotal: 0,
+  refundCashTotal: 0,
   cardTotal: 0,
   transferTotal: 0,
   otherTotal: 0,
@@ -29,8 +33,11 @@ export async function GET() {
     const summary = session
       ? await cashSessionStore.getSummary(access.restaurantId, session.id)
       : EMPTY_SUMMARY;
+    const payments = session
+      ? await paymentStore.listSession(access.restaurantId, session.id)
+      : [];
 
-    return NextResponse.json({ session, summary });
+    return NextResponse.json({ session, summary, payments });
   } catch (error) {
     logError('cash-sessions.GET', error);
     return NextResponse.json({ error: 'No se pudo cargar la caja' }, { status: 500 });

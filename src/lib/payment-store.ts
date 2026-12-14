@@ -51,6 +51,25 @@ export interface PaymentRecord {
   paidByName: string | null;
   notes: string | null;
   createdAt: string;
+  refundedAt: string | null;
+  refundedBy: string | null;
+  refundedByName: string | null;
+  refundReason: string | null;
+  refundSessionId: string | null;
+}
+
+export interface RefundPaymentInput {
+  userId: string;
+  paymentId: string;
+  reason: string;
+  actor: { id: string; name: string | null };
+  cashSessionId: string;
+}
+
+export interface RefundPaymentResult {
+  payment: PaymentRecord;
+  reopenedOrders: string[];
+  tableId: string | null;
 }
 
 export interface CreatePaymentResult {
@@ -100,6 +119,11 @@ type PaymentRow = {
   paid_by_name: string | null;
   notes: string | null;
   created_at: string;
+  refunded_at: string | null;
+  refunded_by: string | null;
+  refunded_by_name: string | null;
+  refund_reason: string | null;
+  refund_session_id: string | null;
 };
 
 const numeric = (value: string | number | null | undefined) =>
@@ -137,6 +161,11 @@ function mapPayment(row: PaymentRow): PaymentRecord {
     paidByName: row.paid_by_name,
     notes: row.notes,
     createdAt: row.created_at,
+    refundedAt: row.refunded_at,
+    refundedBy: row.refunded_by,
+    refundedByName: row.refunded_by_name,
+    refundReason: row.refund_reason,
+    refundSessionId: row.refund_session_id,
   };
 }
 
@@ -147,68 +176,6 @@ function buildPaymentId(): string {
 }
 
 class PaymentStore {
-  private ready: Promise<void> | null = null;
-
-  async ensureSchema() {
-    if (process.env.SKIP_AUTO_SCHEMA === '1') return;
-    if (!this.ready) {
-      this.ready = (async () => {
-        const sql = getSql();
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(10, 2) NOT NULL DEFAULT 0`;
-        await sql`
-          CREATE TABLE IF NOT EXISTS order_payments (
-            id VARCHAR(80) PRIMARY KEY,
-            user_id VARCHAR(255) NOT NULL,
-            cash_session_id VARCHAR(50),
-            order_id VARCHAR(50),
-            table_id VARCHAR(50),
-            table_number INTEGER,
-            table_zone VARCHAR(100),
-            method VARCHAR(20) NOT NULL DEFAULT 'other',
-            gross_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            discount_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            applied_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            tip_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            total_charged NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            paid_by TEXT,
-            paid_by_name TEXT,
-            notes TEXT,
-            created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
-          )
-        `;
-        await sql`
-          CREATE INDEX IF NOT EXISTS idx_order_payments_user_session
-          ON order_payments(user_id, cash_session_id)
-        `;
-        await sql`
-          CREATE INDEX IF NOT EXISTS idx_order_payments_user_created
-          ON order_payments(user_id, created_at DESC)
-        `;
-        await sql`
-          CREATE INDEX IF NOT EXISTS idx_order_payments_order
-          ON order_payments(order_id)
-        `;
-        await sql`
-          CREATE TABLE IF NOT EXISTS order_payment_items (
-            payment_id VARCHAR(80) NOT NULL,
-            order_id VARCHAR(50) NOT NULL,
-            item_index INTEGER NOT NULL,
-            gross_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            PRIMARY KEY (payment_id, order_id, item_index)
-          )
-        `;
-        await sql`
-          CREATE INDEX IF NOT EXISTS idx_order_payment_items_order
-          ON order_payment_items(order_id)
-        `;
-      })().catch((error) => {
-        this.ready = null;
-        throw error;
-      });
-    }
-    await this.ready;
-  }
-
   private async loadOrdersForTarget(
     sql: Sql,
     userId: string,
@@ -280,7 +247,6 @@ class PaymentStore {
   }
 
   async createPayment(input: CreatePaymentInput): Promise<CreatePaymentResult> {
-    await this.ensureSchema();
 
     const grossInput = input.grossAmount;
     const discountInput = roundMoney(Math.max(0, Number(input.discountAmount) || 0));
@@ -522,6 +488,162 @@ class PaymentStore {
         payment: mapPayment(inserted[0] as PaymentRow),
         remaining: Math.max(0, remainingAfter),
         closed,
+      };
+    });
+  }
+
+  /* Movimientos del turno: cobros emitidos y devoluciones imputadas. */
+  async listSession(userId: string, sessionId: string): Promise<PaymentRecord[]> {
+    const sql = getSql();
+    const rows = await sql`
+      SELECT * FROM order_payments
+      WHERE user_id = ${userId}
+        AND (cash_session_id = ${sessionId} OR refund_session_id = ${sessionId})
+      ORDER BY created_at DESC
+      LIMIT 100
+    `;
+    return (rows as PaymentRow[]).map(mapPayment);
+  }
+
+  /* Anula un cobro completo: revierte ítems/pedidos, reabre la mesa y deja
+     motivo + actor + caja de devolución. No borra el pago original. */
+  async refundPayment(input: RefundPaymentInput): Promise<RefundPaymentResult> {
+    const reason = input.reason.trim().slice(0, 300);
+    if (!reason) {
+      throw new PaymentError('Indicá el motivo de la devolución.');
+    }
+
+    return withTransaction(async (sql) => {
+      const paymentRows = await sql`
+        SELECT * FROM order_payments
+        WHERE id = ${input.paymentId} AND user_id = ${input.userId}
+        FOR UPDATE
+      `;
+      if (paymentRows.length === 0) {
+        throw new PaymentError('Pago no encontrado.', 404);
+      }
+      const payment = mapPayment(paymentRows[0] as PaymentRow);
+      if (payment.refundedAt) {
+        throw new PaymentError('El pago ya fue anulado.', 409);
+      }
+
+      const orderRows = await sql<{
+        id: string;
+        items: OrderItem[] | string | null;
+        total: string | number;
+        paid_amount: string | number | null;
+        paid_at: string | null;
+        payment_method: string | null;
+        paid_by: string | null;
+        paid_by_name: string | null;
+        cash_session_id: string | null;
+        table_id: string | null;
+      }>`
+        SELECT o.id, o.items, o.total, o.paid_amount, o.paid_at, o.payment_method,
+               o.paid_by, o.paid_by_name, o.cash_session_id, o.table_id
+        FROM orders o
+        WHERE o.user_id = ${input.userId}
+          AND (
+            o.id = ${payment.orderId}
+            OR o.id IN (
+              SELECT order_id FROM order_payment_items WHERE payment_id = ${payment.id}
+            )
+          )
+        FOR UPDATE
+      `;
+
+      const allocations = await sql<{
+        order_id: string;
+        item_index: number;
+        gross_amount: string | number;
+      }>`
+        SELECT order_id, item_index, gross_amount
+        FROM order_payment_items
+        WHERE payment_id = ${payment.id}
+      `;
+
+      const allocationByOrder = new Map<
+        string,
+        { amount: number; indexes: Set<number> }
+      >();
+      for (const allocation of allocations) {
+        const current = allocationByOrder.get(allocation.order_id) ?? {
+          amount: 0,
+          indexes: new Set<number>(),
+        };
+        current.amount = roundMoney(current.amount + numeric(allocation.gross_amount));
+        if (Number(allocation.item_index) >= 0) {
+          current.indexes.add(Number(allocation.item_index));
+        }
+        allocationByOrder.set(allocation.order_id, current);
+      }
+
+      const now = new Date().toISOString();
+      const reopenedOrders: string[] = [];
+
+      for (const row of orderRows) {
+        const items = parseItems(row.items);
+        const paidBefore = numeric(row.paid_amount);
+        const allocation = allocationByOrder.get(row.id);
+        /* Históricos: el backfill no creó filas de detalle por ítem. */
+        const allocated = allocation
+          ? allocation.amount
+          : row.id === payment.orderId
+            ? Math.min(payment.appliedAmount, paidBefore)
+            : 0;
+        if (allocated <= 0 && row.id !== payment.orderId) continue;
+
+        const indexes = allocation?.indexes ?? new Set<number>();
+        const nextItems = items.map((item, index) => {
+          const wasPaidByThisPayment =
+            item.paidPaymentId === payment.id ||
+            (indexes.size > 0 && indexes.has(index));
+          if (!wasPaidByThisPayment) return item;
+          return { ...item, paid: false, paidAt: undefined, paidPaymentId: undefined };
+        });
+
+        const nextPaidAmount = Math.max(0, roundMoney(paidBefore - allocated));
+        const fullyPaid = nextPaidAmount >= numeric(row.total) - 0.009;
+        if (!fullyPaid) reopenedOrders.push(row.id);
+
+        await sql`
+          UPDATE orders
+          SET items = ${JSON.stringify(nextItems)},
+              paid_amount = ${nextPaidAmount},
+              paid_at = ${fullyPaid ? row.paid_at : null},
+              payment_method = ${fullyPaid ? row.payment_method : null},
+              paid_by = ${fullyPaid ? row.paid_by : null},
+              paid_by_name = ${fullyPaid ? row.paid_by_name : null},
+              cash_session_id = ${fullyPaid ? row.cash_session_id : null},
+              updated_at = ${now}
+          WHERE id = ${row.id} AND user_id = ${input.userId}
+        `;
+      }
+
+      if (payment.tableId && reopenedOrders.length > 0) {
+        await sql`
+          UPDATE tables
+          SET status = 'occupied', updated_at = ${now}
+          WHERE id = ${payment.tableId} AND user_id = ${input.userId}
+            AND status IN ('available', 'paid')
+        `;
+      }
+
+      const updated = await sql`
+        UPDATE order_payments
+        SET refunded_at = ${now},
+            refunded_by = ${input.actor.id},
+            refunded_by_name = ${input.actor.name},
+            refund_reason = ${reason},
+            refund_session_id = ${input.cashSessionId}
+        WHERE id = ${payment.id} AND user_id = ${input.userId}
+        RETURNING *
+      `;
+
+      return {
+        payment: mapPayment(updated[0] as PaymentRow),
+        reopenedOrders,
+        tableId: payment.tableId,
       };
     });
   }

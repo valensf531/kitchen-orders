@@ -159,52 +159,6 @@ export class InsufficientStockError extends Error {
 }
 
 class MenuStore {
-  private menuColumnsReady: Promise<void> | null = null;
-
-  /* Compatibilidad: preferir `npm run migrate`. Red para BBDD antiguas;
-     desactivable con SKIP_AUTO_SCHEMA=1. Cacheado por proceso. */
-  private async ensureMenuColumns() {
-    if (process.env.SKIP_AUTO_SCHEMA === '1') return;
-    if (!this.menuColumnsReady) {
-      this.menuColumnsReady = (async () => {
-        const sql = getSql();
-        await sql`
-          ALTER TABLE menu_items
-          ADD COLUMN IF NOT EXISTS image_url TEXT,
-          ADD COLUMN IF NOT EXISTS description TEXT,
-          ADD COLUMN IF NOT EXISTS ingredients TEXT,
-          ADD COLUMN IF NOT EXISTS tags TEXT,
-          ADD COLUMN IF NOT EXISTS featured BOOLEAN NOT NULL DEFAULT false,
-          ADD COLUMN IF NOT EXISTS option_groups JSONB NOT NULL DEFAULT '[]'::jsonb,
-          ADD COLUMN IF NOT EXISTS stock INTEGER,
-          ADD COLUMN IF NOT EXISTS schedule JSONB
-        `;
-        await sql`
-          CREATE TABLE IF NOT EXISTS menu_tags (
-            id VARCHAR(50) PRIMARY KEY,
-            user_id VARCHAR(255) NOT NULL,
-            label VARCHAR(50) NOT NULL,
-            icon VARCHAR(10),
-            tone VARCHAR(20),
-            created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
-          )
-        `;
-        await sql`CREATE INDEX IF NOT EXISTS idx_menu_tags_user_id ON menu_tags(user_id)`;
-        await sql`ALTER TABLE menu_categories ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'food'`;
-      })().catch((error) => {
-        this.menuColumnsReady = null;
-        throw error;
-      });
-    }
-    await this.menuColumnsReady;
-  }
-
-  async getPublicRestaurantId(): Promise<string | undefined> {
-    const sql = getSql();
-    const rows = await sql`SELECT user_id FROM menu_categories ORDER BY created_at ASC LIMIT 1`;
-    return rows.length > 0 ? String(rows[0].user_id) : undefined;
-  }
-
   async getCategories(userId: string): Promise<MenuCategory[]> {
     const sql = getSql();
     const rows = await sql`
@@ -215,7 +169,6 @@ class MenuStore {
 
   async getItems(userId: string): Promise<MenuItem[]> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     const rows = await sql`
       SELECT * FROM menu_items WHERE user_id = ${userId} ORDER BY created_at ASC
     `;
@@ -224,7 +177,6 @@ class MenuStore {
 
   async getTags(userId: string): Promise<MenuCustomTag[]> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     const rows = await sql`
       SELECT * FROM menu_tags WHERE user_id = ${userId} ORDER BY created_at ASC
     `;
@@ -234,7 +186,6 @@ class MenuStore {
   /* Foto de un plato (data URL o URL externa) para la ruta pública de imágenes. */
   async getItemImage(id: string, expectedUserId?: string): Promise<string | undefined> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     if (!/^ITEM-[A-Za-z0-9-]+$/.test(id)) return undefined;
     const rows =
       expectedUserId !== undefined
@@ -321,18 +272,16 @@ class MenuStore {
   }
 
   async deleteCategory(id: string, userId: string): Promise<boolean> {
-    const sql = getSql();
-
-    await sql`DELETE FROM menu_items WHERE category_id = ${id} AND user_id = ${userId}`;
-    const deleted =
-      await sql`DELETE FROM menu_categories WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
-
-    return deleted.length > 0;
+    return withTransaction(async (sql) => {
+      await sql`DELETE FROM menu_items WHERE category_id = ${id} AND user_id = ${userId}`;
+      const deleted =
+        await sql`DELETE FROM menu_categories WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
+      return deleted.length > 0;
+    });
   }
 
   async createItem(userId: string, data: MenuItemInput): Promise<MenuItem> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     const id = `ITEM-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const now = new Date().toISOString();
     const available = data.available ?? true;
@@ -377,7 +326,6 @@ class MenuStore {
 
   async updateItem(id: string, userId: string, data: Partial<MenuItemInput>): Promise<MenuItem | undefined> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     const now = new Date().toISOString();
 
     const existing = await sql`
@@ -435,7 +383,6 @@ class MenuStore {
 
   async createTag(userId: string, data: { label: string; icon?: string; tone?: string }): Promise<MenuCustomTag> {
     const sql = getSql();
-    await this.ensureMenuColumns();
     const id = `TAG-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     const tone = data.tone ? normalizeTone(data.tone) : undefined;
     const now = new Date().toISOString();
@@ -457,7 +404,6 @@ class MenuStore {
 
   async updateTag(id: string, userId: string, data: { label?: string; icon?: string; tone?: string }): Promise<MenuCustomTag | undefined> {
     const sql = getSql();
-    await this.ensureMenuColumns();
 
     const existing = await sql`SELECT * FROM menu_tags WHERE id = ${id} AND user_id = ${userId}`;
     if (existing.length === 0) return undefined;
@@ -478,20 +424,27 @@ class MenuStore {
   }
 
   async deleteTag(id: string, userId: string): Promise<boolean> {
-    const sql = getSql();
-    await this.ensureMenuColumns();
+    return withTransaction(async (sql) => {
+      const deleted =
+        await sql`DELETE FROM menu_tags WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
+      if (deleted.length === 0) return false;
 
-    const deleted =
-      await sql`DELETE FROM menu_tags WHERE id = ${id} AND user_id = ${userId} RETURNING id`;
-    if (deleted.length === 0) return false;
+      /* Quitar la etiqueta de todos los items que la usan. */
+      const items = await sql`
+        SELECT id, tags FROM menu_items WHERE user_id = ${userId}
+      `;
+      for (const item of items as { id: string; tags: string | null }[]) {
+        const tags = parseTags(item.tags);
+        if (!tags.includes(id)) continue;
+        await sql`
+          UPDATE menu_items
+          SET tags = ${JSON.stringify(tags.filter((tag) => tag !== id))}, updated_at = NOW()
+          WHERE id = ${item.id} AND user_id = ${userId}
+        `;
+      }
 
-    /* Quitar la etiqueta de todos los items que la usan. */
-    const items = await this.getItems(userId);
-    for (const item of items.filter((item) => item.tags.includes(id))) {
-      await this.updateItem(item.id, userId, { tags: item.tags.filter((tag) => tag !== id) });
-    }
-
-    return true;
+      return true;
+    });
   }
 
   /* Descuenta stock de los productos que lo controlan. Cada actualización es

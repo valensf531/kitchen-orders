@@ -39,13 +39,25 @@ function createSql(client: Queryable): Sql {
 }
 
 /* Neon exige TLS; un Postgres interno normalmente no lo usa. Si la URL
-   trae sslmode lo respetamos; para hosts de Neon activamos TLS sí o sí. */
+   trae sslmode lo respetamos; para hosts de Neon activamos TLS sí o sí.
+   La verificación del certificado queda activa por defecto. Para CAs
+   propias, definir DATABASE_SSL_CA; solo en desarrollo se puede desactivar
+   explícitamente con DATABASE_SSL_NO_VERIFY=1. */
 function needsSsl(connectionString: string): boolean {
   if (/[?&]sslmode=(disable|allow|prefer)\b/i.test(connectionString)) return false;
   return (
     /[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(connectionString) ||
     connectionString.includes('neon.tech')
   );
+}
+
+function sslConfig(connectionString: string): { rejectUnauthorized: boolean; ca?: string } | undefined {
+  if (!needsSsl(connectionString)) return undefined;
+  const ca = process.env.DATABASE_SSL_CA?.replace(/\\n/g, '\n').trim();
+  return {
+    rejectUnauthorized: process.env.DATABASE_SSL_NO_VERIFY !== '1',
+    ...(ca ? { ca } : {}),
+  };
 }
 
 let pool: Pool | undefined;
@@ -60,7 +72,7 @@ export function getPool(): Pool {
     max: Number(process.env.DATABASE_POOL_MAX) || 10,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    ssl: needsSsl(process.env.DATABASE_URL) ? { rejectUnauthorized: false } : undefined,
+    ssl: sslConfig(process.env.DATABASE_URL),
   });
   return pool;
 }

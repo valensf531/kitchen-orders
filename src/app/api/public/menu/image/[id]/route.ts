@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { menuStore } from '@/lib/menu-store';
+import { resolvePublicRestaurantId } from '@/lib/instance';
+import { logError } from '@/lib/log';
 
 /* Cache agresivo: la URL incluye la versión del item (?v=updatedAt),
    así el navegador solo la descarga una vez por foto. */
@@ -19,8 +21,13 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    const restaurant = new URL(request.url).searchParams.get('restaurant') ?? undefined;
-    const image = await menuStore.getItemImage(id, restaurant ?? undefined);
+    const resolved = await resolvePublicRestaurantId(
+      new URL(request.url).searchParams.get('restaurant'),
+    );
+    if (!resolved.ok) {
+      return new NextResponse('Not found', { status: 404 });
+    }
+    const image = await menuStore.getItemImage(id, resolved.restaurantId);
 
     if (!image) {
       return new NextResponse('Not found', { status: 404 });
@@ -60,7 +67,8 @@ export async function GET(
     }
 
     return new NextResponse('Not found', { status: 404 });
-  } catch {
+  } catch (error) {
+    logError('public.menu.image.GET', error);
     return new NextResponse('Not found', { status: 404 });
   }
 }

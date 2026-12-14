@@ -323,7 +323,7 @@ export function SetupAssistant({ activeSection, onNavigate }: SetupAssistantProp
 
       {open && (
         <div
-          className="fixed inset-0 z-[80] flex items-end justify-center bg-slate-950/50 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-overlay backdrop-blur-sm sm:items-center sm:p-4"
           role="presentation"
           onClick={() => setOpen(false)}
         >

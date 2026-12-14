@@ -208,7 +208,7 @@ function ShowcaseCard({
             <button
               onClick={onDec}
               aria-label={`Quitar una unidad de ${item.name}`}
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface/10 text-white transition-colors hover:bg-surface/20"
             >
               <Minus className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -303,7 +303,7 @@ function TextShowcaseCard({
             <button
               onClick={onDec}
               aria-label={`Quitar una unidad de ${item.name}`}
-              className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+              className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface/10 text-white transition-colors hover:bg-surface/20"
             >
               <Minus className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -398,7 +398,7 @@ function MenuListRow({
             <button
               onClick={onDec}
               aria-label={`Quitar una unidad de ${item.name}`}
-              className="flex h-8 w-8 items-center justify-center rounded-md bg-white/10 text-white transition-colors hover:bg-white/20"
+              className="flex h-8 w-8 items-center justify-center rounded-md bg-surface/10 text-white transition-colors hover:bg-surface/20"
             >
               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
             </button>
@@ -1086,7 +1086,7 @@ function PublicMenu() {
                         <button
                           onClick={() => change(item.id, -1)}
                           aria-label={`Quitar una unidad de ${item.name}`}
-                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+                          className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface/10 text-white transition-colors hover:bg-surface/20"
                         >
                           <Minus className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -1153,12 +1153,12 @@ function PublicMenu() {
                   {cart.map((item) => (
                     <span
                       key={item.lineId}
-                      className="inline-flex max-w-full items-center gap-2 bg-white/10 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm"
+                      className="inline-flex max-w-full items-center gap-2 bg-surface/10 rounded-xl px-2.5 py-1.5 text-xs sm:text-sm"
                     >
                       <button
                         onClick={() => change(item.lineId, -1)}
                         aria-label={`Quitar una unidad de ${item.name}`}
-                        className="w-6 h-6 flex items-center justify-center bg-white/15 hover:bg-white/25 rounded transition-colors text-white"
+                        className="w-6 h-6 flex items-center justify-center bg-surface/15 hover:bg-surface/25 rounded transition-colors text-white"
                       >
                         <Minus className="h-3 w-3" aria-hidden="true" />
                       </button>
@@ -1187,7 +1187,7 @@ function PublicMenu() {
                       <button
                         onClick={() => removeFromCart(item.lineId)}
                         aria-label={`Eliminar ${item.name} del pedido`}
-                        className="w-6 h-6 flex items-center justify-center bg-white/10 hover:bg-rose-500/40 rounded transition-colors text-white/70 hover:text-white"
+                        className="w-6 h-6 flex items-center justify-center bg-surface/10 hover:bg-rose-500/40 rounded transition-colors text-white/70 hover:text-white"
                       >
                         <Trash2 className="h-3 w-3" aria-hidden="true" />
                       </button>
@@ -1202,12 +1202,12 @@ function PublicMenu() {
                   onChange={(e) => setNotes(e.target.value)}
                   aria-label="Notas especiales para la cocina"
                   placeholder="Notas generales (opcional)"
-                  className="flex-1 px-3 py-2.5 border border-white/15 rounded-xl text-sm bg-white/10 text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[var(--menu-accent)] focus:border-[var(--menu-accent)]"
+                  className="flex-1 px-3 py-2.5 border border-white/15 rounded-xl text-sm bg-surface/10 text-white placeholder:text-white/40 focus:outline-none focus:ring-2 focus:ring-[var(--menu-accent)] focus:border-[var(--menu-accent)]"
                 />
                 <button
                   onClick={submit}
                   disabled={submitting}
-                  className="sm:w-auto px-6 py-3 bg-[var(--menu-primary)] disabled:bg-white/15 disabled:text-white/50 text-[var(--menu-on-primary)] rounded-xl font-bold text-sm transition-all duration-150 flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98]"
+                  className="sm:w-auto px-6 py-3 bg-[var(--menu-primary)] disabled:bg-surface/15 disabled:text-white/50 text-[var(--menu-on-primary)] rounded-xl font-bold text-sm transition-all duration-150 flex items-center justify-center gap-2 hover:opacity-90 active:scale-[0.98]"
                 >
                   {submitting ? (
                     <>
@@ -1230,7 +1230,7 @@ function PublicMenu() {
       {/* Modal de detalle del plato */}
       {detailItem && (
         <div
-          className="fixed inset-0 z-40 flex items-end justify-center bg-black/40 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-40 flex items-end justify-center bg-overlay backdrop-blur-sm sm:items-center sm:p-4"
           role="presentation"
           onClick={closeDetail}
         >
@@ -1374,7 +1374,7 @@ function PublicMenu() {
 
       <div
         className={`fixed inset-0 z-30 flex items-center justify-center p-4 transition-opacity ${
-          tableModalOpen ? 'bg-black/40 backdrop-blur-sm' : 'pointer-events-none opacity-0'
+          tableModalOpen ? 'bg-overlay backdrop-blur-sm' : 'pointer-events-none opacity-0'
         }`}
         aria-hidden={!tableModalOpen}
       >

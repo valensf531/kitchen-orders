@@ -27,17 +27,19 @@ type UnknownUser = {
   name?: unknown;
 } | null | undefined;
 
-/* Normaliza el rol crudo de la sesión. Ante cualquier duda: staff
-   solo si hay vínculo; si no, admin del propio restaurante. La cocina
-   es personal vinculado con rol explícito 'kitchen'. */
+/* Normaliza el rol crudo de la sesión. Fallar cerrado: solo una cuenta
+   vinculada a un restaurante es cocina con rol explícito, y solo un rol
+   'admin' explícito (o el rol legacy por defecto de la base) es dueño.
+   Un rol ausente, desconocido o inconsistente nunca escala a admin. */
 export function resolveRole(raw: UnknownUser): { role: AppRole; ownerId: string | null } {
   const ownerId = typeof raw?.ownerId === 'string' && raw.ownerId.length > 0 ? raw.ownerId : null;
   if (ownerId) {
     if (raw?.role === KITCHEN_ROLE) return { role: KITCHEN_ROLE, ownerId };
     return { role: STAFF_ROLE, ownerId };
   }
-  if (raw?.role === STAFF_ROLE) return { role: STAFF_ROLE, ownerId: null };
-  return { role: ADMIN_ROLE, ownerId: null };
+  if (raw?.role === ADMIN_ROLE) return { role: ADMIN_ROLE, ownerId: null };
+  if (raw?.role === KITCHEN_ROLE) return { role: KITCHEN_ROLE, ownerId: null };
+  return { role: STAFF_ROLE, ownerId: null };
 }
 
 /* Construye el contexto de acceso desde el user de la sesión.

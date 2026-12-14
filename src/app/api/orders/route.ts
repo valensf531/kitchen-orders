@@ -56,7 +56,20 @@ export async function POST(request: NextRequest) {
     }
     const userId = access.restaurantId;
 
-    const body = await request.json();
+    type OrderBody = {
+      items?: unknown;
+      tableNumber?: number | string;
+      zone?: string;
+      customerName?: unknown;
+      source?: string;
+      notes?: unknown;
+    };
+    let body: OrderBody;
+    try {
+      body = (await request.json()) as OrderBody;
+    } catch {
+      return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
+    }
 
     if (!body.items || !Array.isArray(body.items) || body.items.length === 0) {
       return NextResponse.json(
@@ -116,7 +129,10 @@ export async function POST(request: NextRequest) {
               typeof body.customerName === 'string' && body.customerName.trim()
                 ? body.customerName.trim().slice(0, 100)
                 : (access.name ?? 'Sin nombre'),
-            tableNumber: body.tableNumber,
+            tableNumber:
+              body.tableNumber === undefined || body.tableNumber === ''
+                ? undefined
+                : Number(body.tableNumber),
             tableId: matchedTable?.id,
             items: resolved.items,
             total: resolved.total,
@@ -143,9 +159,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ order }, { status: 201 });
   } catch (error) {
     logError('orders.POST', error);
-    return NextResponse.json(
-      { error: 'Invalid request body' },
-      { status: 400 }
-    );
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

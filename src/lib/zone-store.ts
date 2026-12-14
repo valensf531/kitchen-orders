@@ -1,4 +1,4 @@
-import { getSql } from '@/lib/db';
+import { getSql, withTransaction } from '@/lib/db';
 
 export interface Zone {
   id: string;
@@ -99,73 +99,85 @@ class ZoneStore {
   }
 
   async update(id: string, userId: string, input: { name: string; slug: string }): Promise<Zone | undefined> {
-    const sql = getSql();
-
-    const zone = await this.getById(id, userId);
-    if (!zone) return undefined;
-    
-    if (input.slug !== zone.slug) {
-      const existing = await sql`
-        SELECT * FROM zones WHERE slug = ${input.slug} AND user_id = ${userId} AND id != ${id}
+    return withTransaction(async (sql) => {
+      const existingRows = await sql`
+        SELECT * FROM zones WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
       `;
-      
-      if (existing.length > 0) {
-        throw new Error(`Ya existe una zona con el slug ${input.slug}`);
+      const zone = existingRows[0]
+        ? mapRowToZone(existingRows[0] as ZoneRow)
+        : undefined;
+      if (!zone) return undefined;
+
+      if (input.slug !== zone.slug) {
+        const duplicate = await sql`
+          SELECT id FROM zones WHERE slug = ${input.slug} AND user_id = ${userId} AND id != ${id}
+        `;
+        if (duplicate.length > 0) {
+          throw new Error(`Ya existe una zona con el slug ${input.slug}`);
+        }
       }
-    }
-    
-    const now = new Date().toISOString();
-    const slugChanged = input.slug !== zone.slug;
 
-    await sql`
-      UPDATE zones
-      SET name = ${input.name},
-          slug = ${input.slug},
-          updated_at = ${now}
-      WHERE id = ${id} AND user_id = ${userId}
-    `;
+      const now = new Date().toISOString();
+      const slugChanged = input.slug !== zone.slug;
 
-    /* Renombrar cambia el slug: las mesas cuelgan del slug, así que hay
-       que migrarlas o quedarían huérfanas (invisibles hasta recrear la zona). */
-    if (slugChanged) {
       await sql`
-        UPDATE tables
-        SET zone = ${input.slug},
+        UPDATE zones
+        SET name = ${input.name},
+            slug = ${input.slug},
             updated_at = ${now}
-        WHERE zone = ${zone.slug} AND user_id = ${userId}
+        WHERE id = ${id} AND user_id = ${userId}
       `;
-      /* Mantener visible la zona actual en pedidos abiertos. */
-      await sql`
-        UPDATE orders
-        SET zone = ${input.slug}, updated_at = ${now}
-        WHERE user_id = ${userId}
-          AND zone = ${zone.slug}
-          AND status != 'canceled'
-          AND paid_at IS NULL
-      `;
-    }
 
-    return this.getById(id, userId);
+      /* Renombrar cambia el slug: las mesas cuelgan del slug, así que hay
+         que migrarlas o quedarían huérfanas (invisibles hasta recrear la zona). */
+      if (slugChanged) {
+        await sql`
+          UPDATE tables
+          SET zone = ${input.slug},
+              updated_at = ${now}
+          WHERE zone = ${zone.slug} AND user_id = ${userId}
+        `;
+        /* Mantener visible la zona actual en pedidos abiertos. */
+        await sql`
+          UPDATE orders
+          SET zone = ${input.slug}, updated_at = ${now}
+          WHERE user_id = ${userId}
+            AND zone = ${zone.slug}
+            AND status != 'canceled'
+            AND paid_at IS NULL
+        `;
+      }
+
+      const updated = await sql`
+        SELECT * FROM zones WHERE id = ${id} AND user_id = ${userId}
+      `;
+      return updated[0] ? mapRowToZone(updated[0] as ZoneRow) : undefined;
+    });
   }
 
   /* Borra la zona y sus mesas en cascada. Devuelve cuántas mesas eliminó:
      sin esto quedaban huérfanas y "reaparecían" al crear una zona con un
      nombre similar (mismo slug). Los pedidos históricos no se tocan. */
   async delete(id: string, userId: string): Promise<{ deleted: boolean; tablesDeleted: number }> {
-    const sql = getSql();
+    return withTransaction(async (sql) => {
+      const zoneRows = await sql`
+        SELECT * FROM zones WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
+      `;
+      const zone = zoneRows[0]
+        ? mapRowToZone(zoneRows[0] as ZoneRow)
+        : undefined;
+      if (!zone) return { deleted: false, tablesDeleted: 0 };
 
-    const zone = await this.getById(id, userId);
-    if (!zone) return { deleted: false, tablesDeleted: 0 };
+      const tables = await sql`
+        DELETE FROM tables WHERE zone = ${zone.slug} AND user_id = ${userId} RETURNING id
+      `;
 
-    const tables = await sql`
-      DELETE FROM tables WHERE zone = ${zone.slug} AND user_id = ${userId} RETURNING id
-    `;
+      const removed = await sql`
+        DELETE FROM zones WHERE id = ${id} AND user_id = ${userId} RETURNING id
+      `;
 
-    await sql`DELETE FROM zones WHERE id = ${id} AND user_id = ${userId}`;
-
-    const checkZone = await this.getById(id, userId);
-    if (!checkZone) return { deleted: true, tablesDeleted: tables.length };
-    return { deleted: false, tablesDeleted: 0 };
+      return { deleted: removed.length > 0, tablesDeleted: tables.length };
+    });
   }
 }
 

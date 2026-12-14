@@ -21,12 +21,17 @@ import {
   X,
   Settings, Banknote,
   BarChart3,
-  Loader2
+  Loader2,
+  SlidersHorizontal,
+  CalendarDays
 } from 'lucide-react';
 import { KITCHEN_TABS, type KitchenTab } from '@/lib/kitchen';
 import { useInstanceBranding } from '@/hooks/use-instance-branding';
+import { useReservationsEnabled } from '@/hooks/use-reservations-enabled';
+import { useMediaQuery } from '@/hooks/use-media-query';
+import { PREFERENCES_STORAGE_KEY } from '@/lib/user-preferences';
 
-export type SidebarSection = 'kitchen' | 'dining' | 'cashier' | 'stats' | 'settings';
+export type SidebarSection = 'kitchen' | 'dining' | 'cashier' | 'reservations' | 'stats' | 'settings';
 export type { KitchenTab } from '@/lib/kitchen';
 export type DiningTab = string;
 
@@ -42,6 +47,9 @@ interface SidebarProps {
   processingCount: number;
   finishedCount: number;
   canceledCount: number;
+  onOpenPreferences: () => void;
+  /* Zonas resueltas por el panel: evita un polling propio del sidebar. */
+  zones?: Zone[];
 }
 
 const KITCHEN_TAB_ICONS: Record<KitchenTab, typeof ChefHat> = {
@@ -70,6 +78,7 @@ interface SidebarContentProps {
   diningExpanded: boolean;
   setDiningExpanded: (v: boolean) => void;
   onSignOut: () => void;
+  onOpenPreferences: () => void;
   zones: Zone[];
   loadingZones: boolean;
   showStats: boolean;
@@ -97,6 +106,7 @@ function SidebarContent({
   diningExpanded,
   setDiningExpanded,
   onSignOut,
+  onOpenPreferences,
   zones,
   loadingZones,
   showStats,
@@ -108,17 +118,18 @@ function SidebarContent({
   const branding = useInstanceBranding();
   const brandName = branding.name || 'Restaurante';
   const initial = brandName.charAt(0).toUpperCase();
+  const { enabled: reservationsEnabled } = useReservationsEnabled();
 
   return (
-    <div className="flex flex-col h-full bg-white">
-      <div className="p-4 border-b border-slate-200">
+    <div className="flex flex-col h-full bg-surface">
+      <div className="p-4 border-b border-line">
         <div className="flex items-center gap-3">
           {branding.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element -- logo del local (data URL o externo); next/image no aplica.
             <img
               src={branding.logoUrl}
               alt={brandName}
-              className="h-11 w-11 shrink-0 rounded-xl border border-slate-200 bg-white object-contain"
+              className="h-11 w-11 shrink-0 rounded-xl border border-line bg-surface object-contain"
             />
           ) : (
             <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-lg font-black text-teal-700">
@@ -126,8 +137,8 @@ function SidebarContent({
             </span>
           )}
           <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold text-slate-800 tracking-tight">{brandName}</h1>
-            <p className="text-[10px] text-slate-500 uppercase tracking-widest font-medium">Gestión de pedidos</p>
+            <h1 className="truncate text-lg font-bold text-ink tracking-tight">{brandName}</h1>
+            <p className="text-[10px] text-ink-muted uppercase tracking-widest font-medium">Gestión de pedidos</p>
           </div>
         </div>
       </div>
@@ -141,7 +152,7 @@ function SidebarContent({
           className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-all duration-150 ${
             activeSection === 'kitchen' 
               ? 'bg-indigo-50 text-indigo-700' 
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-800'
+              : 'text-ink-soft hover:bg-canvas-deep hover:text-ink'
           }`}
         >
           <div className="flex items-center gap-3">
@@ -159,7 +170,7 @@ function SidebarContent({
         </button>
         
         {kitchenExpanded && (
-          <div className="ml-3 pl-3 border-l border-slate-200 space-y-0.5">
+          <div className="ml-3 pl-3 border-l border-line space-y-0.5">
             {KITCHEN_TABS.map((tab) => {
               const Icon = KITCHEN_TAB_ICONS[tab.id];
               const isActive = activeSection === 'kitchen' && activeKitchenTab === tab.id;
@@ -173,8 +184,8 @@ function SidebarContent({
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm transition-all duration-150 ${
                     isActive 
-                      ? 'bg-slate-100 text-slate-800 font-medium' 
-                      : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                      ? 'bg-canvas-deep text-ink font-medium' 
+                      : 'text-ink-muted hover:text-ink-soft hover:bg-canvas-deep'
                   }`}
                 >
                   <div className="flex items-center gap-2">
@@ -183,7 +194,7 @@ function SidebarContent({
                   </div>
                   {count > 0 && (
                     <span className={`px-1.5 py-0.5 text-[10px] font-bold rounded-full ${
-                      isActive ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-200 text-slate-500'
+                      isActive ? 'bg-indigo-100 text-indigo-700' : 'bg-line text-ink-muted'
                     }`}>
                       {count}
                     </span>
@@ -204,7 +215,7 @@ function SidebarContent({
           className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg transition-all duration-150 ${
             activeSection === 'dining' 
               ? 'bg-teal-50 text-teal-700' 
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-800'
+              : 'text-ink-soft hover:bg-canvas-deep hover:text-ink'
           }`}
         >
           <div className="flex items-center gap-3">
@@ -215,7 +226,7 @@ function SidebarContent({
         </button>
         
         {diningExpanded && (
-          <div className="ml-3 pl-3 border-l border-slate-200 space-y-0.5">
+          <div className="ml-3 pl-3 border-l border-line space-y-0.5">
             <button
               onClick={() => {
                 onSectionChange('dining');
@@ -223,8 +234,8 @@ function SidebarContent({
               }}
               className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-all duration-150 ${
                 activeSection === 'dining' && activeDiningTab === 'orders'
-                  ? 'bg-slate-100 text-slate-800 font-medium' 
-                  : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                  ? 'bg-canvas-deep text-ink font-medium' 
+                  : 'text-ink-muted hover:text-ink-soft hover:bg-canvas-deep'
               }`}
             >
               <UtensilsCrossed className="w-4 h-4" />
@@ -232,12 +243,12 @@ function SidebarContent({
             </button>
             
             {loadingZones ? (
-              <div className="flex items-center gap-2 px-3 py-2 text-slate-400">
+              <div className="flex items-center gap-2 px-3 py-2 text-ink-muted">
                 <Loader2 className="w-4 h-4 animate-spin" />
                 <span className="text-sm">Cargando...</span>
               </div>
             ) : zones.length === 0 ? (
-              <div className="px-3 py-2 text-slate-400 text-sm">
+              <div className="px-3 py-2 text-ink-muted text-sm">
                 Sin zonas
               </div>
             ) : (
@@ -252,8 +263,8 @@ function SidebarContent({
                     }}
                     className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm transition-all duration-150 ${
                       isActive 
-                        ? 'bg-slate-100 text-slate-800 font-medium' 
-                        : 'text-slate-500 hover:text-slate-700 hover:bg-slate-50'
+                        ? 'bg-canvas-deep text-ink font-medium' 
+                        : 'text-ink-muted hover:text-ink-soft hover:bg-canvas-deep'
                     }`}
                   >
                     <MapPin className="w-4 h-4" />
@@ -265,14 +276,19 @@ function SidebarContent({
           </div>
         )}
 
-        <button onClick={() => onSectionChange('cashier')} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${activeSection === 'cashier' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-100'}`}>
+        <button onClick={() => onSectionChange('cashier')} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${activeSection === 'cashier' ? 'bg-emerald-50 text-emerald-700' : 'text-ink-soft hover:bg-canvas-deep'}`}>
           <Banknote className="w-5 h-5" /><span className="font-medium">Caja y mesas</span>
         </button>
+        {reservationsEnabled && (
+          <button onClick={() => onSectionChange('reservations')} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${activeSection === 'reservations' ? 'bg-sky-50 text-sky-700' : 'text-ink-soft hover:bg-canvas-deep'}`}>
+            <CalendarDays className="w-5 h-5" /><span className="font-medium">Reservas</span>
+          </button>
+        )}
         </>
         )}
 
         {showStats && (
-          <button onClick={() => onSectionChange('stats')} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${activeSection === 'stats' ? 'bg-violet-50 text-violet-700' : 'text-slate-600 hover:bg-slate-100'}`}>
+          <button onClick={() => onSectionChange('stats')} className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${activeSection === 'stats' ? 'bg-violet-50 text-violet-700' : 'text-ink-soft hover:bg-canvas-deep'}`}>
             <BarChart3 className="w-5 h-5" /><span className="font-medium">Estadísticas</span>
           </button>
         )}
@@ -282,8 +298,8 @@ function SidebarContent({
           onClick={() => onSectionChange('settings')}
           className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-all duration-150 ${
             activeSection === 'settings' 
-              ? 'bg-slate-100 text-slate-800' 
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-800'
+              ? 'bg-canvas-deep text-ink' 
+              : 'text-ink-soft hover:bg-canvas-deep hover:text-ink'
           }`}
         >
           <Settings className="w-5 h-5" />
@@ -292,27 +308,37 @@ function SidebarContent({
         )}
       </nav>
 
-      <div className="p-3 border-t border-slate-200">
-        <div className="flex items-center justify-between gap-2 p-2 bg-slate-50 rounded-lg">
+      <div className="p-3 border-t border-line">
+        <div className="flex items-center justify-between gap-2 p-2 bg-canvas-deep rounded-lg">
           <div className="flex items-center gap-2 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-slate-200 flex items-center justify-center flex-shrink-0">
-              <User className="w-4 h-4 text-slate-500" />
+            <div className="w-8 h-8 rounded-lg bg-line flex items-center justify-center flex-shrink-0">
+              <User className="w-4 h-4 text-ink-muted" />
             </div>
             <div className="min-w-0">
-              <p className="text-sm font-medium text-slate-700 truncate">{session?.user?.name || 'Usuario'}</p>
-              <p className="text-[10px] text-slate-400 truncate">{session?.user?.email}</p>
+              <p className="text-sm font-medium text-ink-soft truncate">{session?.user?.name || 'Usuario'}</p>
+              <p className="text-[10px] text-ink-muted truncate">{session?.user?.email}</p>
               <span className={`mt-1 inline-block px-1.5 py-0.5 text-[10px] font-bold rounded-full uppercase tracking-wide ${roleLabel === 'Administrador' ? 'bg-indigo-100 text-indigo-700' : roleLabel === 'Cocinero' ? 'bg-amber-100 text-amber-700' : 'bg-teal-100 text-teal-700'}`}>
                 {roleLabel}
               </span>
             </div>
           </div>
-          <button
-            onClick={onSignOut}
-            className="p-2 text-slate-400 hover:text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
-            aria-label="Cerrar sesión"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              onClick={onOpenPreferences}
+              className="p-2 text-ink-muted hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+              aria-label="Preferencias"
+              title="Preferencias"
+            >
+              <SlidersHorizontal className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onSignOut}
+              className="p-2 text-ink-muted hover:text-rose-500 hover:bg-rose-50 rounded-lg transition-colors"
+              aria-label="Cerrar sesión"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -331,16 +357,31 @@ export function Sidebar({
   processingCount,
   finishedCount,
   canceledCount,
+  onOpenPreferences,
+  zones: zonesProp,
 }: SidebarProps) {
   const { data: session } = useSession();
   const { isAdmin, isKitchen, role, loaded: accessLoaded } = useAccess();
+  const { enabled: reservationsEnabled } = useReservationsEnabled();
   const [kitchenExpanded, setKitchenExpanded] = useState(true);
   const [diningExpanded, setDiningExpanded] = useState(true);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [zones, setZones] = useState<Zone[]>([]);
-  const [loadingZones, setLoadingZones] = useState(true);
+  const [zones, setZones] = useState<Zone[]>(zonesProp ?? []);
+  const [loadingZones, setLoadingZones] = useState(zonesProp === undefined);
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
+  /* En móvil el drawer cerrado sigue en el DOM: inert evita que el teclado
+     o el lector de pantalla entren a controles invisibles. En escritorio la
+     barra siempre está visible y no debe desactivarse. */
+  const drawerInert = !isDesktop && !mobileOpen;
 
   useEffect(() => {
+    /* Si el panel ya trae las zonas, el sidebar no consulta por su cuenta. */
+    if (zonesProp !== undefined) {
+      setZones(zonesProp);
+      setLoadingZones(false);
+      return;
+    }
+
     /* Cocina no usa zonas: evitamos ese polling en tablets de cocina. */
     if (!accessLoaded) return;
     if (isKitchen) {
@@ -364,18 +405,27 @@ export function Sidebar({
       }
     };
     fetchZones();
-    const interval = setInterval(fetchZones, 10000);
+    const interval = setInterval(fetchZones, 30000);
     return () => {
       active = false;
       clearInterval(interval);
     };
-  }, [accessLoaded, isKitchen]);
+  }, [zonesProp, accessLoaded, isKitchen]);
 
   const handleSignOut = async () => {
     try {
       await signOut();
     } catch (error) {
       console.error('Error signing out:', error);
+    }
+    /* La caché sólo acelera el primer pintado: no debe seguir al próximo
+       trabajador que use la misma tablet. */
+    try {
+      window.localStorage.removeItem(PREFERENCES_STORAGE_KEY);
+      document.documentElement.classList.remove('dark');
+      document.documentElement.style.colorScheme = '';
+    } catch {
+      /* sin almacenamiento disponible */
     }
     window.location.href = '/sign-in';
   };
@@ -391,6 +441,9 @@ export function Sidebar({
     ...(!isKitchen ? [
       { id: 'dining' as const, label: 'Salón', icon: UtensilsCrossed, active: activeSection === 'dining', activeClass: 'text-teal-700' },
       { id: 'cashier' as const, label: 'Caja', icon: Banknote, active: activeSection === 'cashier', activeClass: 'text-emerald-700' },
+      ...(reservationsEnabled
+        ? [{ id: 'reservations' as const, label: 'Reservas', icon: CalendarDays, active: activeSection === 'reservations', activeClass: 'text-sky-700' }]
+        : []),
     ] : []),
   ];
 
@@ -400,7 +453,7 @@ export function Sidebar({
           con pestañas de cocina, zonas, estadísticas y ajustes. */}
       <nav
         aria-label="Navegación principal"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 px-2 pt-1.5"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur border-t border-line px-2 pt-1.5"
         style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6px)' }}
       >
         <div className="grid" style={{ gridTemplateColumns: `repeat(${mobileTabs.length + 1}, minmax(0, 1fr))` }}>
@@ -413,7 +466,7 @@ export function Sidebar({
                 onClick={() => handleSectionChange(tab.id as SidebarSection)}
                 aria-current={tab.active ? 'page' : undefined}
                 className={`flex flex-col items-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold transition-colors ${
-                  tab.active ? tab.activeClass : 'text-slate-400'
+                  tab.active ? tab.activeClass : 'text-ink-muted'
                 }`}
               >
                 <span className="relative">
@@ -432,7 +485,7 @@ export function Sidebar({
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="Abrir menú completo"
-            className="flex flex-col items-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold text-slate-400"
+            className="flex flex-col items-center gap-0.5 py-1.5 rounded-xl text-[10px] font-semibold text-ink-muted"
           >
             <Menu className="w-6 h-6" />
             Más
@@ -448,13 +501,16 @@ export function Sidebar({
       )}
 
       <aside className={`
-        fixed top-0 left-0 h-full w-64 bg-white border-r border-slate-200 z-50 transform transition-transform duration-200
+        fixed top-0 left-0 h-full w-64 bg-surface border-r border-line z-50 transform transition-transform duration-200
         lg:translate-x-0
         ${mobileOpen ? 'translate-x-0' : '-translate-x-full'}
-      `}>
+      `}
+        inert={drawerInert}
+        aria-hidden={drawerInert}
+      >
         <button
           onClick={() => setMobileOpen(false)}
-          className="lg:hidden absolute top-4 right-4 p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
+          className="lg:hidden absolute top-4 right-4 p-1.5 text-ink-muted hover:text-ink-soft rounded-lg hover:bg-canvas-deep"
           aria-label="Cerrar menú"
         >
           <X className="w-5 h-5" />
@@ -477,6 +533,7 @@ export function Sidebar({
           diningExpanded={diningExpanded}
           setDiningExpanded={setDiningExpanded}
           onSignOut={handleSignOut}
+          onOpenPreferences={onOpenPreferences}
           zones={zones}
           loadingZones={loadingZones}
           showStats={isAdmin}

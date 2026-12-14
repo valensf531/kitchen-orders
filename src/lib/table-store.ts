@@ -1,4 +1,4 @@
-import { getSql } from '@/lib/db';
+import { getSql, withTransaction } from '@/lib/db';
 import { Table, CreateTableInput, UpdateTableInput, TableStatus, ZoneType, TablePosition } from '@/types/table';
 
 type TableRow = {
@@ -112,57 +112,63 @@ class TableStore {
   }
 
   async update(userId: string, id: string, input: UpdateTableInput): Promise<Table | undefined> {
-    const sql = getSql();
-    
-    const table = await this.getById(userId, id);
-    if (!table) return undefined;
-    
-    if (input.number !== undefined && input.number !== table.number) {
-      const existing = await sql`
-        SELECT * FROM tables WHERE number = ${input.number} AND id != ${id} AND user_id = ${userId} LIMIT 1
+    return withTransaction(async (sql) => {
+      const existingRows = await sql`
+        SELECT * FROM tables WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
       `;
-      
-      if (existing.length > 0) {
-        throw new Error(`Ya existe una mesa con el número ${input.number} en el local`);
-      }
-    }
-    
-    const now = new Date().toISOString();
-    const newNumber = input.number ?? table.number;
-    const newStatus = input.status ?? table.status;
-    const newPosition = input.position ?? table.position;
-    const newShape = input.shape ?? table.shape;
-    const newSeats = input.seats ?? table.seats;
-    
-    await sql`
-      UPDATE tables 
-      SET number = ${newNumber}, 
-          status = ${newStatus}, 
-          position_x = ${newPosition.x}, 
-          position_y = ${newPosition.y}, 
-          shape = ${newShape}, 
-          seats = ${newSeats},
-          updated_at = ${now}
-      WHERE id = ${id} AND user_id = ${userId}
-    `;
+      const table = existingRows[0]
+        ? mapRowToTable(existingRows[0] as TableRow)
+        : undefined;
+      if (!table) return undefined;
 
-    if (input.number !== undefined && input.number !== table.number) {
-      /* La cuenta abierta sigue a la mesa, aunque cambie el número. */
-      await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_id VARCHAR(50)`;
+      if (input.number !== undefined && input.number !== table.number) {
+        const duplicate = await sql`
+          SELECT id FROM tables WHERE number = ${input.number} AND id != ${id} AND user_id = ${userId} LIMIT 1
+        `;
+        if (duplicate.length > 0) {
+          throw new Error(`Ya existe una mesa con el número ${input.number} en el local`);
+        }
+      }
+
+      const now = new Date().toISOString();
+      const newNumber = input.number ?? table.number;
+      const newStatus = input.status ?? table.status;
+      const newPosition = input.position ?? table.position;
+      const newShape = input.shape ?? table.shape;
+      const newSeats = input.seats ?? table.seats;
+
       await sql`
-        UPDATE orders
-        SET table_number = ${newNumber}, updated_at = ${now}
-        WHERE user_id = ${userId}
-          AND status != 'canceled'
-          AND paid_at IS NULL
-          AND (
-            table_id = ${id}
-            OR (table_id IS NULL AND table_number = ${table.number} AND zone = ${table.zone})
-          )
+        UPDATE tables
+        SET number = ${newNumber},
+            status = ${newStatus},
+            position_x = ${newPosition.x},
+            position_y = ${newPosition.y},
+            shape = ${newShape},
+            seats = ${newSeats},
+            updated_at = ${now}
+        WHERE id = ${id} AND user_id = ${userId}
       `;
-    }
-    
-    return this.getById(userId, id);
+
+      if (input.number !== undefined && input.number !== table.number) {
+        /* La cuenta abierta sigue a la mesa, aunque cambie el número. */
+        await sql`
+          UPDATE orders
+          SET table_number = ${newNumber}, updated_at = ${now}
+          WHERE user_id = ${userId}
+            AND status != 'canceled'
+            AND paid_at IS NULL
+            AND (
+              table_id = ${id}
+              OR (table_id IS NULL AND table_number = ${table.number} AND zone = ${table.zone})
+            )
+        `;
+      }
+
+      const updated = await sql`
+        SELECT * FROM tables WHERE id = ${id} AND user_id = ${userId}
+      `;
+      return updated[0] ? mapRowToTable(updated[0] as TableRow) : undefined;
+    });
   }
 
   async updatePosition(userId: string, id: string, position: TablePosition): Promise<Table | undefined> {

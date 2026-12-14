@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { sslFor } from './db-ssl.mjs';
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -69,16 +70,6 @@ const EXT = {
   'image/avif': 'avif',
 };
 
-function sslFor(url) {
-  if (/[?&]sslmode=(disable|allow|prefer)\b/i.test(url)) return undefined;
-  if (
-    /[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(url) ||
-    url.includes('neon.tech')
-  ) {
-    return { rejectUnauthorized: false };
-  }
-  return undefined;
-}
 
 function parseDataUrl(value) {
   if (!value.startsWith('data:image/')) return null;

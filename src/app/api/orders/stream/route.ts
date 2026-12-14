@@ -62,7 +62,9 @@ export async function GET(request: NextRequest) {
       send('retry: 5000\n\n');
       await tick();
       if (closed) return;
-      tickTimer = setInterval(() => void tick(), 3000);
+      /* Sondeo en servidor: 5s alcanza para cocina/caja y reduce queries
+         frente a muchas tablets conectadas al mismo restaurante. */
+      tickTimer = setInterval(() => void tick(), 5000);
       pingTimer = setInterval(() => send(': ping\n\n'), 15000);
       request.signal.addEventListener('abort', stop, { once: true });
       if (request.signal.aborted) stop();

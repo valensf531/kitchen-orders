@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { zoneStore, toZoneSlug } from '@/lib/zone-store';
 import { requireAccess, requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
+import { logError } from '@/lib/log';
+import { parseZoneName } from '@/lib/validation';
 
 export async function GET() {
   try {
@@ -12,8 +14,9 @@ export async function GET() {
     const userId = access.restaurantId;
     const zones = await zoneStore.getByUserId(userId);
     return NextResponse.json({ zones });
-  } catch {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  } catch (error) {
+    logError('zones.GET', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -25,19 +28,22 @@ export async function POST(request: NextRequest) {
     }
     const userId = admin.restaurantId;
 
-    const body = await request.json();
-    
-    if (!body.name || typeof body.name !== 'string') {
+    const body = await request.json().catch(() => null);
+    const parsed = parseZoneName(body);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
+
+    const slug = toZoneSlug(parsed.value);
+    if (!slug) {
       return NextResponse.json(
-        { error: 'Missing required field: name' },
-        { status: 400 }
+        { error: 'El nombre de la zona no genera un identificador válido' },
+        { status: 400 },
       );
     }
 
-    const slug = toZoneSlug(body.name);
-
     const zone = await zoneStore.create(userId, {
-      name: body.name,
+      name: parsed.value,
       slug,
     });
 
@@ -45,12 +51,17 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ zone }, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Ya existe')) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
+    if (
+      error instanceof Error &&
+      (error.message.includes('Ya existe') ||
+        (error as { code?: string }).code === '23505')
+    ) {
+      return NextResponse.json(
+        { error: 'Ya existe una zona con ese nombre' },
+        { status: 409 },
+      );
     }
-    return NextResponse.json(
-      { error: 'Failed to create zone' },
-      { status: 500 }
-    );
+    logError('zones.POST', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

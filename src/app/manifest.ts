@@ -1,28 +1,35 @@
 import type { MetadataRoute } from 'next';
 import { brandingStore } from '@/lib/branding-store';
+import { getInstanceRestaurantId } from '@/lib/instance';
 
 export const dynamic = 'force-dynamic';
 
 export default async function manifest(): Promise<MetadataRoute.Manifest> {
-  let branding: Awaited<ReturnType<typeof brandingStore.getInstanceBranding>> = null;
+  let name = '';
+  let themePrimary = '#0f766e';
   try {
-    branding = await brandingStore.getInstanceBranding();
+    const restaurantId = await getInstanceRestaurantId();
+    const branding = restaurantId
+      ? await brandingStore.getByUserId(restaurantId)
+      : null;
+    name = branding?.name?.trim() ?? '';
+    themePrimary = branding?.theme.primary ?? '#0f766e';
   } catch {
     /* Sin base accesible: manifest genérico. */
   }
-  const name = branding?.name?.trim() || 'Restaurante';
+  const displayName = name || 'Restaurante';
   return {
-    name: `${name} · Pedidos`,
-    short_name: name.slice(0, 12),
-    description: `Pedidos, cocina, salón y caja de ${name}.`,
+    name: `${displayName} · Pedidos`,
+    short_name: displayName.slice(0, 12),
+    description: `Pedidos, cocina, salón y caja de ${displayName}.`,
     start_url: '/',
     display: 'standalone',
     orientation: 'any',
     background_color: '#fffbf7',
-    theme_color: branding?.themePrimary || '#0f766e',
+    theme_color: themePrimary,
     icons: [
       {
-        src: '/api/public/branding/icon',
+        src: '/api/public/branding/icon?v=2',
         sizes: 'any',
         purpose: 'any',
       },

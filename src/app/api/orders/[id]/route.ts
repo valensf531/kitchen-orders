@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { orderStore } from '@/lib/store';
 import { OrderStatus } from '@/types/order';
 import { requireAccess } from '@/lib/access';
-import { canCreateOrders, canOperateTables } from '@/lib/permissions';
+import { canPerformOrderAction, canSetOrderStatus } from '@/lib/permissions';
 import { logError } from '@/lib/log';
 import { revalidateStats } from '@/lib/stats-cache';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
@@ -60,7 +60,7 @@ export async function PATCH(
 
     /* Cobro puntual de un pedido (p. ej. una cuenta huérfana sin mesa). */
     if (body.paid === true) {
-      if (!canOperateTables(access.role)) {
+      if (!canPerformOrderAction(access.role, 'pay')) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
       }
       if (body.paymentMethod !== undefined && !isPaymentMethod(body.paymentMethod)) {
@@ -117,6 +117,9 @@ export async function PATCH(
     }
     
     if (body.itemDelivered !== undefined) {
+      if (!canPerformOrderAction(access.role, 'deliver-item')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
       const { index, delivered } = body.itemDelivered;
       
       if (typeof index !== 'number' || typeof delivered !== 'boolean') {
@@ -138,6 +141,9 @@ export async function PATCH(
     }
 
     if (body.cancelItem !== undefined) {
+      if (!canPerformOrderAction(access.role, 'cancel-item')) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+      }
       const index = body.cancelItem?.index;
       const reason = body.cancelItem?.reason;
       if (
@@ -201,6 +207,20 @@ export async function PATCH(
       );
     }
 
+    if (!canSetOrderStatus(access.role, order.status, body.status)) {
+      return NextResponse.json(
+        {
+          error: `No se puede pasar el pedido de "${order.status}" a "${body.status}" con tu rol.`,
+        },
+        { status: 403 },
+      );
+    }
+
+    /* Mismo estado: idempotente (doble clic o reintento de red). */
+    if (order.status === body.status) {
+      return NextResponse.json({ order });
+    }
+
     if (body.status === 'canceled' && (order.paidAt || (order.paidAmount ?? 0) > 0)) {
       return NextResponse.json(
         {
@@ -212,10 +232,30 @@ export async function PATCH(
       );
     }
 
-    const updatedOrder = await orderStore.updateStatus(id, body.status, userId, {
-      id: access.userId,
-      name: access.name,
-    }, typeof body.reason === 'string' ? body.reason : undefined);
+    /* Cancelar repone stock: actualización y reposición deben ser atómicas. */
+    const updatedOrder =
+      body.status === 'canceled'
+        ? await withTransaction(async (sql) => {
+            const updated = await orderStore.updateStatus(
+              id,
+              body.status,
+              userId,
+              { id: access.userId, name: access.name },
+              typeof body.reason === 'string' ? body.reason : undefined,
+              sql,
+            );
+            if (updated && order.status !== 'canceled') {
+              await menuStore.restoreStock(userId, order.items, sql);
+            }
+            return updated;
+          })
+        : await orderStore.updateStatus(
+            id,
+            body.status,
+            userId,
+            { id: access.userId, name: access.name },
+            typeof body.reason === 'string' ? body.reason : undefined,
+          );
 
     if (!updatedOrder) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
@@ -223,10 +263,7 @@ export async function PATCH(
 
     /* Al cancelar, si la mesa queda sin cuenta abierta se libera. */
     if (body.status === 'canceled') {
-      if (order.status !== 'canceled') {
-        await menuStore.restoreStock(userId, order.items);
-        revalidatePublicMenu(userId);
-      }
+      revalidatePublicMenu(userId);
       await freeTableIfEmpty(order.userId, {
         id: order.tableId,
         number: order.tableNumber,
@@ -265,7 +302,7 @@ export async function DELETE(
     }
 
     /* Borrar pedidos no es acción de cocina (ni tiene UI que lo use). */
-    if (!canCreateOrders(access.role)) {
+    if (!canPerformOrderAction(access.role, 'delete')) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
     if (order.paidAt || (order.paidAmount ?? 0) > 0) {
@@ -276,12 +313,23 @@ export async function DELETE(
     }
 
     /* Soft-delete: el pedido queda cancelado con actor y motivo (auditoría),
-       no se borra físicamente. */
+       no se borra físicamente. La cancelación y la reposición de stock son
+       atómicas. */
     const body = await request.json().catch(() => ({}));
-    const deleted = await orderStore.updateStatus(id, 'canceled', userId, {
-      id: access.userId,
-      name: access.name,
-    }, typeof body.reason === 'string' ? body.reason : 'Eliminado desde el panel');
+    const deleted = await withTransaction(async (sql) => {
+      const updated = await orderStore.updateStatus(
+        id,
+        'canceled',
+        userId,
+        { id: access.userId, name: access.name },
+        typeof body.reason === 'string' ? body.reason : 'Eliminado desde el panel',
+        sql,
+      );
+      if (updated && order.status !== 'canceled') {
+        await menuStore.restoreStock(userId, order.items, sql);
+      }
+      return updated;
+    });
 
     if (!deleted) {
       return NextResponse.json({ error: 'Order not found' }, { status: 404 });
@@ -289,7 +337,6 @@ export async function DELETE(
 
     /* Si era el último pedido de la mesa, la mesa queda libre. */
     if (order.status !== 'canceled') {
-      await menuStore.restoreStock(userId, order.items);
       revalidatePublicMenu(userId);
     }
     await freeTableIfEmpty(order.userId, {

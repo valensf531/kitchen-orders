@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink, Store, SlidersHorizontal, CalendarClock, Search, RefreshCw, Link2 } from 'lucide-react';
+import { Settings, MapPin, Plus, Edit3, Trash2, X, Loader2, Check, DollarSign, Sparkles, Star, ImagePlus, ImageIcon, Users, KeyRound, QrCode, UtensilsCrossed, Tags, Printer, Download, Dices, Copy, Eye, EyeOff, AlertCircle, ChevronUp, ChevronDown, Palette, ExternalLink, Store, SlidersHorizontal, CalendarClock, CalendarDays, Search, RefreshCw, Link2 } from 'lucide-react';
 import { Zone } from '@/types/table';
 import { normalizeMenuStyle, type MenuStyle } from '@/lib/menu-style';
 import {
@@ -25,7 +25,10 @@ import {
 } from '@/lib/menu-theme';
 import { TableCardPreview } from './TableCardPreview';
 import { ConfirmDialog } from './ConfirmDialog';
+import { Dialog } from './Dialog';
+import { PreferencesPanel } from './PreferencesPanel';
 import { updateInstanceBranding } from '@/hooks/use-instance-branding';
+import { updateReservationsEnabled } from '@/hooks/use-reservations-enabled';
 import {
   validateOptionGroups,
   type MenuOptionGroup,
@@ -82,8 +85,10 @@ export type ConfigTab =
   | 'appearance'
   | 'tags'
   | 'qrs'
+  | 'reservations'
   | 'staff'
-  | 'account';
+  | 'account'
+  | 'preferences';
 
 interface ConfigTabDef {
   id: ConfigTab;
@@ -116,12 +121,14 @@ const CONFIG_GROUPS: { label: string; tabs: ConfigTabDef[] }[] = [
     label: 'Operación',
     tabs: [
       { id: 'qrs', label: 'QRs', icon: QrCode, hint: 'Carta pública y QR de cada mesa.' },
+      { id: 'reservations', label: 'Reservas', icon: CalendarDays, hint: 'Activá o desactivá el módulo de reservas.' },
       { id: 'staff', label: 'Personal', icon: Users, hint: 'Vendedores y cocineros.' },
     ],
   },
   {
     label: 'Cuenta',
     tabs: [
+      { id: 'preferences', label: 'Preferencias', icon: SlidersHorizontal, hint: 'Sonido, tema e idioma de tu cuenta.' },
       { id: 'account', label: 'Mi cuenta', icon: KeyRound, hint: 'Tu contraseña y seguridad.' },
     ],
   },
@@ -164,10 +171,10 @@ function readCustomTheme(value: unknown): CustomMenuTheme | null {
 
 function SectionHeader({ title, hint, action }: { title: string; hint: string; action?: React.ReactNode }) {
   return (
-    <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3">
+    <div className="p-4 border-b border-line-soft flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 className="font-semibold text-slate-800">{title}</h2>
-        <p className="text-xs text-slate-500 mt-0.5">{hint}</p>
+        <h2 className="font-semibold text-ink">{title}</h2>
+        <p className="text-xs text-ink-muted mt-0.5">{hint}</p>
       </div>
       {action}
     </div>
@@ -211,8 +218,8 @@ function ThemeColorField({
 
   return (
     <div className="block">
-      <span className="mb-1 block text-xs font-semibold text-slate-600">{label}</span>
-      <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1.5 focus-within:border-teal-400">
+      <span className="mb-1 block text-xs font-semibold text-ink-soft">{label}</span>
+      <div className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5 focus-within:border-teal-400">
         <input
           type="color"
           value={value}
@@ -233,7 +240,7 @@ function ThemeColorField({
           aria-label={`Código hex ${label}`}
           maxLength={7}
           spellCheck={false}
-          className="w-20 bg-transparent font-mono text-[11px] uppercase text-slate-500 outline-none"
+          className="w-20 bg-transparent font-mono text-[11px] uppercase text-ink-muted outline-none"
         />
       </div>
     </div>
@@ -376,6 +383,11 @@ export function SettingsPage({
   const [brandingError, setBrandingError] = useState('');
   const [brandingNotice, setBrandingNotice] = useState('');
   const [logoError, setLogoError] = useState('');
+  /* Interruptor del módulo de reservas (por restaurante). */
+  const [reservationsEnabled, setReservationsEnabled] = useState(true);
+  const [savingReservationsEnabled, setSavingReservationsEnabled] = useState(false);
+  const [reservationsEnabledError, setReservationsEnabledError] = useState('');
+  const [reservationsEnabledNotice, setReservationsEnabledNotice] = useState('');
   const [menuStyle, setMenuStyle] = useState<MenuStyle>('photos');
   const [savingMenuStyle, setSavingMenuStyle] = useState(false);
   const [menuStyleError, setMenuStyleError] = useState('');
@@ -423,6 +435,11 @@ export function SettingsPage({
       setCustomTheme(savedCustom);
       setCustomThemeName(savedCustom?.name ?? '');
       setCustomThemeDraft(savedCustom?.theme ?? normalizeMenuTheme(data.branding?.theme));
+      if (typeof data.reservationsEnabled === 'boolean') {
+        setReservationsEnabled(data.reservationsEnabled);
+      } else if (typeof data.branding?.reservationsEnabled === 'boolean') {
+        setReservationsEnabled(data.branding.reservationsEnabled);
+      }
     } catch {
       /* Sin marca: se usa el fallback. */
     } finally {
@@ -495,6 +512,9 @@ export function SettingsPage({
       setCustomTheme(savedCustom);
       setCustomThemeName(savedCustom?.name ?? '');
       setCustomThemeDraft(savedCustom?.theme ?? normalizeMenuTheme(data.branding?.theme));
+      if (typeof data.branding?.reservationsEnabled === 'boolean') {
+        setReservationsEnabled(data.branding.reservationsEnabled);
+      }
       updateInstanceBranding({
         name: data.branding?.name ?? '',
         logoUrl: data.branding?.logoUrl ?? null,
@@ -505,6 +525,46 @@ export function SettingsPage({
       setBrandingError('Error de red. Intentá de nuevo.');
     } finally {
       setSavingBranding(false);
+    }
+  };
+
+  const handleToggleReservations = async (next: boolean) => {
+    if (savingReservationsEnabled) return;
+    const previous = reservationsEnabled;
+    setReservationsEnabled(next);
+    setSavingReservationsEnabled(true);
+    setReservationsEnabledError('');
+    setReservationsEnabledNotice('');
+    try {
+      const res = await fetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reservationsEnabled: next }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        setReservationsEnabled(previous);
+        setReservationsEnabledError(
+          data?.error ?? 'No se pudo guardar el estado del módulo.',
+        );
+        return;
+      }
+      const saved =
+        typeof data?.branding?.reservationsEnabled === 'boolean'
+          ? data.branding.reservationsEnabled
+          : next;
+      setReservationsEnabled(saved);
+      updateReservationsEnabled(saved);
+      setReservationsEnabledNotice(
+        saved
+          ? 'Módulo de reservas activado. Ya aparece en el menú del personal.'
+          : 'Módulo de reservas desactivado. La sección se oculta para todo el personal.',
+      );
+    } catch {
+      setReservationsEnabled(previous);
+      setReservationsEnabledError('Error de red. Revisá tu conexión e intentá de nuevo.');
+    } finally {
+      setSavingReservationsEnabled(false);
     }
   };
 
@@ -1683,9 +1743,6 @@ export function SettingsPage({
   const cartaUrl = typeof window !== 'undefined' && restaurantId
     ? `${publicOrigin}/carta?restaurant=${encodeURIComponent(restaurantId)}`
     : '';
-  const modernMenuUrl = typeof window !== 'undefined' && restaurantId
-    ? `${publicOrigin}/menu-cafe?restaurant=${encodeURIComponent(restaurantId)}`
-    : '/menu-cafe';
 
   const confirmCopy = (() => {
     switch (confirmAction?.kind) {
@@ -1789,8 +1846,80 @@ export function SettingsPage({
     }
   };
 
+  const preferencesPanel = (
+    <div className="bg-surface rounded-xl border border-line overflow-hidden">
+      <SectionHeader
+        title="Preferencias"
+        hint="Sonido, tema e idioma. Se guardan en tu usuario y te siguen entre dispositivos."
+      />
+      <div className="p-4 sm:p-5">
+        <PreferencesPanel />
+      </div>
+    </div>
+  );
+
+  const reservationsPanel = (
+    <div className="bg-surface rounded-xl border border-line overflow-hidden">
+      <SectionHeader
+        title="Módulo de reservas"
+        hint="Decidí si el personal puede ver y usar el calendario de reservas."
+      />
+      <div className="space-y-3 p-4 sm:p-5">
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-canvas-deep p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-ink">
+              {reservationsEnabled ? 'Reservas activadas' : 'Reservas desactivadas'}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {reservationsEnabled
+                ? 'La sección Reservas aparece para vendedores y administradores.'
+                : 'La sección Reservas queda oculta para todo el personal.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={reservationsEnabled}
+            aria-label={
+              reservationsEnabled
+                ? 'Desactivar módulo de reservas'
+                : 'Activar módulo de reservas'
+            }
+            disabled={savingReservationsEnabled}
+            onClick={() => void handleToggleReservations(!reservationsEnabled)}
+            className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors disabled:opacity-60 ${
+              reservationsEnabled
+                ? 'border-teal-600 bg-teal-600'
+                : 'border-line bg-line'
+            }`}
+          >
+            <span
+              className={`inline-flex h-5 w-5 items-center justify-center rounded-full bg-surface shadow transition-transform ${
+                reservationsEnabled ? 'translate-x-6' : 'translate-x-1'
+              }`}
+            >
+              {savingReservationsEnabled && (
+                <Loader2 className="h-3 w-3 animate-spin text-ink-muted" />
+              )}
+            </span>
+          </button>
+        </div>
+        <p className="text-xs text-ink-muted">
+          Al desactivarlo, las reservas ya cargadas se conservan. Al volver a
+          activarlo aparecen de nuevo en el calendario.
+        </p>
+        {reservationsEnabledError && (
+          <p className="text-sm text-rose-600">{reservationsEnabledError}</p>
+        )}
+        {reservationsEnabledNotice && (
+          <p className="text-sm text-emerald-600">{reservationsEnabledNotice}</p>
+        )}
+      </div>
+    </div>
+  );
+
   const accountPanel = (
-    <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+    <div className="bg-surface rounded-xl border border-line overflow-hidden">
       <SectionHeader
         title="Mi cuenta"
         hint="Cambiá tu contraseña cuando quieras. Se cierran tus otras sesiones."
@@ -1798,28 +1927,28 @@ export function SettingsPage({
       <form onSubmit={handleChangePassword} className="p-4 sm:p-5">
         <div className="grid gap-3 sm:grid-cols-3 sm:items-end">
           <label className="block">
-            <span className="block text-sm font-medium text-slate-600 mb-1">Contraseña actual</span>
+            <span className="block text-sm font-medium text-ink-soft mb-1">Contraseña actual</span>
             <div className="relative">
               <input
                 type={showCurrentPassword ? 'text' : 'password'}
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 autoComplete="current-password"
-                className="w-full pl-3 pr-10 py-2 border border-slate-200 rounded-lg text-sm"
+                className="w-full pl-3 pr-10 py-2 border border-line rounded-lg text-sm"
               />
               <button
                 type="button"
                 onClick={() => setShowCurrentPassword((value) => !value)}
                 aria-label={showCurrentPassword ? 'Ocultar contraseña actual' : 'Mostrar contraseña actual'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-ink-muted hover:bg-canvas-deep hover:text-ink-soft"
               >
                 {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
             </div>
           </label>
           <label className="block">
-            <span className="block text-sm font-medium text-slate-600 mb-1">
-              Nueva <span className="font-normal text-slate-400">(mín. 8)</span>
+            <span className="block text-sm font-medium text-ink-soft mb-1">
+              Nueva <span className="font-normal text-ink-muted">(mín. 8)</span>
             </span>
             <div className="relative">
               <input
@@ -1827,13 +1956,13 @@ export function SettingsPage({
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 autoComplete="new-password"
-                className="w-full pl-3 pr-10 py-2 border border-slate-200 rounded-lg text-sm"
+                className="w-full pl-3 pr-10 py-2 border border-line rounded-lg text-sm"
               />
               <button
                 type="button"
                 onClick={() => setShowNewPassword((value) => !value)}
                 aria-label={showNewPassword ? 'Ocultar contraseña nueva' : 'Mostrar contraseña nueva'}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-ink-muted hover:bg-canvas-deep hover:text-ink-soft"
               >
                 {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -1842,7 +1971,7 @@ export function SettingsPage({
           <button
             type="submit"
             disabled={submittingPassword}
-            className="inline-flex h-[42px] items-center justify-center gap-2 px-4 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+            className="inline-flex h-[42px] items-center justify-center gap-2 px-4 bg-action hover:bg-action disabled:opacity-50 text-white rounded-lg text-sm font-medium"
           >
             {submittingPassword && <Loader2 className="w-4 h-4 animate-spin" />}
             Cambiar contraseña
@@ -1858,7 +1987,7 @@ export function SettingsPage({
     <div className="space-y-4">
       {brandingError && <p className="text-sm text-rose-600">{brandingError}</p>}
       {brandingNotice && <p className="text-sm text-emerald-600">{brandingNotice}</p>}
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-surface rounded-xl border border-line overflow-hidden">
         <SectionHeader
           title="Identidad"
           hint="Nombre y logo para las tarjetas de mesa y el menú público."
@@ -1866,7 +1995,7 @@ export function SettingsPage({
         <div className="p-4 sm:p-5 grid gap-4 sm:grid-cols-[minmax(0,1fr)_220px]">
           <div className="space-y-4">
             <label className="block">
-              <span className="block text-sm font-medium text-slate-600 mb-1">
+              <span className="block text-sm font-medium text-ink-soft mb-1">
                 Nombre del restaurante
               </span>
               <input
@@ -1874,18 +2003,18 @@ export function SettingsPage({
                 onChange={(e) => setBrandingName(e.target.value)}
                 placeholder="Ej. La Esquina"
                 maxLength={80}
-                className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                className="w-full px-3 py-2 border border-line rounded-lg text-sm"
               />
             </label>
             <div>
-              <span className="block text-sm font-medium text-slate-600 mb-1">Logo</span>
+              <span className="block text-sm font-medium text-ink-soft mb-1">Logo</span>
               {brandingLogo ? (
                 <div className="flex items-center gap-3">
                   {/* eslint-disable-next-line @next/next/no-img-element -- preview local (data URL); next/image no aplica. */}
                   <img
                     src={brandingLogo}
                     alt="Logo del restaurante"
-                    className="w-16 h-16 object-contain rounded-lg border border-slate-200 bg-white"
+                    className="w-16 h-16 object-contain rounded-lg border border-line bg-surface"
                   />
                   <button
                     type="button"
@@ -1896,10 +2025,10 @@ export function SettingsPage({
                   </button>
                 </div>
               ) : (
-                <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-slate-200 rounded-lg py-5 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
-                  <ImagePlus className="w-5 h-5 text-slate-400" />
-                  <span className="text-sm font-medium text-slate-600">Subir logo</span>
-                  <span className="text-xs text-slate-400">PNG o JPG · se ajusta solo</span>
+                <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-line rounded-lg py-5 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
+                  <ImagePlus className="w-5 h-5 text-ink-muted" />
+                  <span className="text-sm font-medium text-ink-soft">Subir logo</span>
+                  <span className="text-xs text-ink-muted">PNG o JPG · se ajusta solo</span>
                   <input
                     type="file"
                     accept="image/*"
@@ -1916,11 +2045,11 @@ export function SettingsPage({
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+          <div className="rounded-xl border border-line bg-canvas-deep p-3">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-ink-muted">
               Vista previa
             </p>
-            <div className="mt-2 rounded-lg border border-slate-200 bg-white p-4 text-center shadow-sm">
+            <div className="mt-2 rounded-lg border border-line bg-surface p-4 text-center shadow-sm">
               {brandingLogo ? (
                 // eslint-disable-next-line @next/next/no-img-element -- preview local (data URL).
                 <img
@@ -1933,32 +2062,32 @@ export function SettingsPage({
                   {(brandingName.trim().charAt(0) || 'R').toUpperCase()}
                 </div>
               )}
-              <p className="mt-3 truncate text-sm font-bold text-slate-800">
+              <p className="mt-3 truncate text-sm font-bold text-ink">
                 {brandingName.trim() || 'Tu restaurante'}
               </p>
-              <p className="mt-1 text-[11px] text-slate-400">
+              <p className="mt-1 text-[11px] text-ink-muted">
                 {currencyCode || 'ARS'} · {currencySymbol || '$'}
               </p>
-              <p className="text-[11px] text-slate-400">{timezone || 'Zona horaria'}</p>
+              <p className="text-[11px] text-ink-muted">{timezone || 'Zona horaria'}</p>
             </div>
           </div>
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+      <div className="bg-surface rounded-xl border border-line overflow-hidden">
         <SectionHeader
           title="Moneda y zona horaria"
           hint="Se usan en el menú, la caja, las estadísticas y los reportes."
         />
         <div className="p-4 sm:p-5 grid gap-4 sm:grid-cols-3">
           <label className="block">
-            <span className="block text-sm font-medium text-slate-600 mb-1">Zona horaria</span>
+            <span className="block text-sm font-medium text-ink-soft mb-1">Zona horaria</span>
             <input
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               placeholder="America/Argentina/Buenos_Aires"
               list="timezone-options"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm"
             />
             <datalist id="timezone-options">
               <option value="America/Argentina/Buenos_Aires" />
@@ -1966,25 +2095,25 @@ export function SettingsPage({
               <option value="Europe/Madrid" />
               <option value="UTC" />
             </datalist>
-            <span className="mt-1 block text-[11px] text-slate-400">
+            <span className="mt-1 block text-[11px] text-ink-muted">
               Define cuándo empieza y termina el día.
             </span>
           </label>
           <label className="block">
-            <span className="block text-sm font-medium text-slate-600 mb-1">Moneda (ISO)</span>
+            <span className="block text-sm font-medium text-ink-soft mb-1">Moneda (ISO)</span>
             <input
               value={currencyCode}
               onChange={(e) => setCurrencyCode(e.target.value.toUpperCase())}
               maxLength={3}
               placeholder="ARS"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm uppercase"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm uppercase"
             />
-            <span className="mt-1 block text-[11px] text-slate-400">
+            <span className="mt-1 block text-[11px] text-ink-muted">
               Código de 3 letras: ARS, USD, EUR.
             </span>
           </label>
           <label className="block">
-            <span className="block text-sm font-medium text-slate-600 mb-1">
+            <span className="block text-sm font-medium text-ink-soft mb-1">
               Símbolo de moneda
             </span>
             <input
@@ -1992,9 +2121,9 @@ export function SettingsPage({
               onChange={(e) => setCurrencySymbol(e.target.value)}
               maxLength={5}
               placeholder="$"
-              className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+              className="w-full px-3 py-2 border border-line rounded-lg text-sm"
             />
-            <span className="mt-1 block text-[11px] text-slate-400">
+            <span className="mt-1 block text-[11px] text-ink-muted">
               Se muestra antes de cada precio.
             </span>
           </label>
@@ -2007,38 +2136,39 @@ export function SettingsPage({
     <div className="p-4 sm:p-6">
       <div className="max-w-6xl mx-auto">
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
+          <div className="w-10 h-10 rounded-xl bg-action flex items-center justify-center shrink-0">
             <Settings className="w-5 h-5 text-white" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-xl font-bold text-slate-800 leading-tight">Configuración</h1>
-            <p className="text-xs text-slate-500">Restaurante, operación y tu cuenta en un solo lugar.</p>
+            <h1 className="text-xl font-bold text-ink leading-tight">Configuración</h1>
+            <p className="text-xs text-ink-muted">Restaurante, operación y tu cuenta en un solo lugar.</p>
           </div>
         </div>
 
         {!accessLoaded ? (
-          <div className="p-6 text-center text-slate-400">
+          <div className="p-6 text-center text-ink-muted">
             <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2" />
             Cargando permisos…
           </div>
         ) : !isAdmin ? (
           <div className="space-y-4">
-            <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-              <p className="font-bold text-slate-800">Solo administradores</p>
-              <p className="text-sm text-slate-500 mt-1">
+            <div className="bg-surface rounded-xl border border-line p-8 text-center">
+              <p className="font-bold text-ink">Solo administradores</p>
+              <p className="text-sm text-ink-muted mt-1">
                 Las zonas, el menú, las etiquetas, los QR y el personal los gestiona un administrador.
-                Podés cambiar tu contraseña acá abajo.
+                Podés cambiar tus preferencias y tu contraseña acá abajo.
               </p>
             </div>
+            {preferencesPanel}
             {accountPanel}
           </div>
         ) : (
           <div className="lg:grid lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-6 lg:items-start">
             <aside className="hidden lg:block">
-              <div className="sticky top-6 rounded-xl border border-slate-200 bg-white p-3">
+              <div className="sticky top-6 rounded-xl border border-line bg-surface p-3">
                 {CONFIG_GROUPS.map((group, groupIndex) => (
                   <div key={group.label} className={groupIndex === 0 ? '' : 'mt-4'}>
-                    <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-slate-400">
+                    <p className="mb-1.5 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-ink-muted">
                       {group.label}
                     </p>
                     <nav aria-label={group.label} className="space-y-1">
@@ -2054,14 +2184,14 @@ export function SettingsPage({
                             aria-current={isActive ? 'page' : undefined}
                             className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                               isActive
-                                ? 'bg-slate-900 text-white shadow-sm'
-                                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                                ? 'settings-tab-active shadow-sm'
+                                : 'text-ink-soft hover:bg-canvas-deep hover:text-ink'
                             }`}
                           >
                             <Icon className="h-4 w-4 shrink-0" />
                             <span className="flex-1 text-left">{tab.label}</span>
                             {typeof count === 'number' && count > 0 && (
-                              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                              <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'settings-tab-active-count' : 'bg-canvas-deep text-ink-muted'}`}>
                                 {count}
                               </span>
                             )}
@@ -2091,14 +2221,14 @@ export function SettingsPage({
                       aria-current={isActive ? 'page' : undefined}
                       className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                         isActive
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                          ? 'settings-tab-active'
+                          : 'border-line bg-surface text-ink-soft hover:bg-canvas-deep'
                       }`}
                     >
                       <Icon className="h-4 w-4" />
                       {tab.label}
                       {typeof count === 'number' && count > 0 && (
-                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'}`}>
+                        <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${isActive ? 'settings-tab-active-count' : 'bg-canvas-deep text-ink-muted'}`}>
                           {count}
                         </span>
                       )}
@@ -2108,19 +2238,19 @@ export function SettingsPage({
               </nav>
 
               <div className="mb-4 flex flex-wrap items-center gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-action text-white">
                   <ActiveTabIcon className="h-5 w-5" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <h2 className="text-base font-bold text-slate-800">{activeTabDef.label}</h2>
-                  <p className="text-xs text-slate-500">{activeTabDef.hint}</p>
+                  <h2 className="text-base font-bold text-ink">{activeTabDef.label}</h2>
+                  <p className="text-xs text-ink-muted">{activeTabDef.hint}</p>
                 </div>
                 {activeTab === 'brand' && (
                   <button
                     type="button"
                     onClick={handleSaveBranding}
                     disabled={savingBranding || !brandingLoaded}
-                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                    className="inline-flex items-center gap-2 rounded-lg bg-action px-4 py-2 text-sm font-medium text-white hover:bg-action disabled:opacity-50"
                   >
                     {savingBranding && <Loader2 className="h-4 w-4 animate-spin" />}
                     Guardar marca
@@ -2144,17 +2274,19 @@ export function SettingsPage({
               )}
 
               {activeTab === 'brand' && brandPanel}
+              {activeTab === 'reservations' && reservationsPanel}
+              {activeTab === 'preferences' && preferencesPanel}
               {activeTab === 'account' && accountPanel}
 
               {activeTab === 'zones' && (
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+          <div className="bg-surface rounded-xl border border-line overflow-hidden">
             <SectionHeader
               title={`Zonas del salón${zones.length > 0 ? ` (${zones.length})` : ''}`}
               hint="Ej. Terraza, Adentro, Barra. Cada zona agrupa sus mesas."
               action={
               <button
                 onClick={() => { setEditingZone(null); setNewZoneName(''); setZoneError(''); setShowZoneModal(true); }}
-                className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium transition-all duration-150"
+                className="flex items-center gap-2 px-3 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium transition-all duration-150"
               >
                 <Plus className="w-4 h-4" />
                 Nueva zona
@@ -2162,43 +2294,43 @@ export function SettingsPage({
               }
             />
 
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-line-soft">
               {loadingZones ? (
-                <div className="p-6 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></div>
+                <div className="p-6 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-ink-muted" /></div>
               ) : zonesLoadError ? (
                 <div className="p-8 text-center">
-                  <p className="font-medium text-slate-700">No se pudieron cargar las zonas</p>
-                  <p className="text-sm text-slate-400 mt-1 mb-4">{zonesLoadError} Revisá tu conexión.</p>
+                  <p className="font-medium text-ink-soft">No se pudieron cargar las zonas</p>
+                  <p className="text-sm text-ink-muted mt-1 mb-4">{zonesLoadError} Revisá tu conexión.</p>
                   <button
                     type="button"
                     onClick={() => loadZones()}
-                    className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium"
+                    className="px-4 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium"
                   >
                     Reintentar
                   </button>
                 </div>
               ) : zones.length === 0 ? (
                 <div className="p-8 text-center">
-                  <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mx-auto mb-3">
-                    <MapPin className="w-6 h-6 text-slate-300" />
+                  <div className="w-12 h-12 rounded-xl bg-canvas-deep flex items-center justify-center mx-auto mb-3">
+                    <MapPin className="w-6 h-6 text-ink-muted" />
                   </div>
-                  <p className="font-medium text-slate-700">Sin zonas todavía</p>
-                  <p className="text-sm text-slate-400 mt-1 mb-4">Creá la primera para empezar a cargar mesas.</p>
+                  <p className="font-medium text-ink-soft">Sin zonas todavía</p>
+                  <p className="text-sm text-ink-muted mt-1 mb-4">Creá la primera para empezar a cargar mesas.</p>
                 </div>
               ) : (
                 zones.map((zone) => (
-                  <div key={zone.id} className="p-4 flex items-center justify-between hover:bg-slate-50">
+                  <div key={zone.id} className="p-4 flex items-center justify-between hover:bg-canvas-deep">
                     <div className="flex items-center gap-3">
                       <div className="w-9 h-9 rounded-lg bg-teal-100 flex items-center justify-center">
                         <MapPin className="w-4 h-4 text-teal-600" />
                       </div>
                       <div>
-                        <p className="font-medium text-slate-800">{zone.name}</p>
-                        <p className="text-sm text-slate-400">{zone.slug}</p>
+                        <p className="font-medium text-ink">{zone.name}</p>
+                        <p className="text-sm text-ink-muted">{zone.slug}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
-                      <button onClick={() => { setEditingZone(zone); setNewZoneName(zone.name); setZoneError(''); setShowZoneModal(true); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                      <button onClick={() => { setEditingZone(zone); setNewZoneName(zone.name); setZoneError(''); setShowZoneModal(true); }} className="p-2 text-ink-muted hover:text-indigo-600 hover:bg-indigo-50 rounded-lg" aria-label={`Editar zona ${zone.name}`}>
                         <Edit3 className="w-4 h-4" />
                       </button>
                       <button
@@ -2211,7 +2343,8 @@ export function SettingsPage({
                               .length,
                           })
                         }
-                        className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                        className="p-2 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                        aria-label={`Eliminar zona ${zone.name}`}
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -2225,14 +2358,14 @@ export function SettingsPage({
 
         {activeTab === 'tags' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader
                 title={`Tus etiquetas${customTags.length > 0 ? ` (${customTags.length})` : ''}`}
                 hint="Crealas una vez y reutilizalas en varios productos."
                 action={
                 <button
                   onClick={() => { setEditingTag(null); setNewTagLabel(''); setNewTagIcon(''); setNewTagTone('stone'); setTagError(''); setShowTagModal(true); }}
-                  className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium transition-all duration-150"
+                  className="flex items-center gap-2 px-3 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium transition-all duration-150"
                 >
                   <Plus className="w-4 h-4" />
                   Nueva etiqueta
@@ -2240,30 +2373,30 @@ export function SettingsPage({
                 }
               />
 
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-line-soft">
                 {customTags.length === 0 ? (
                   <div className="p-8 text-center">
-                    <p className="font-medium text-slate-700">Sin etiquetas propias</p>
-                    <p className="text-sm text-slate-400 mt-1">Ej. “De la casa”, “Picante suave”, “Sin gluten”.</p>
+                    <p className="font-medium text-ink-soft">Sin etiquetas propias</p>
+                    <p className="text-sm text-ink-muted mt-1">Ej. “De la casa”, “Picante suave”, “Sin gluten”.</p>
                   </div>
                 ) : (
                   customTags.map((tag) => {
                     const meta = resolveTagMeta(tag.id, customTags);
                     return (
-                      <div key={tag.id} className="p-4 flex items-center justify-between hover:bg-slate-50">
+                      <div key={tag.id} className="p-4 flex items-center justify-between hover:bg-canvas-deep">
                         <div className="flex items-center gap-3">
                           <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg ${TAG_TONE_SOLID_CLASSES[meta.tone]}`}>
                             {meta.icon}
                           </div>
                           <div>
                             <TagBadge meta={meta} />
-                            <p className="text-xs text-slate-400 mt-1">
+                            <p className="text-xs text-ink-muted mt-1">
                               {menuItems.filter(i => i.tags.includes(tag.id)).length} productos la usan
                             </p>
                           </div>
                         </div>
                         <div className="flex items-center gap-1">
-                          <button onClick={() => openEditTag(tag)} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                          <button onClick={() => openEditTag(tag)} className="p-2 text-ink-muted hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
                             <Edit3 className="w-4 h-4" />
                           </button>
                           <button
@@ -2274,7 +2407,7 @@ export function SettingsPage({
                                 label: tag.label,
                               })
                             }
-                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                            className="p-2 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -2286,7 +2419,7 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader title="Predefinidas" hint="Vienen con el sistema y están siempre disponibles." />
               <div className="p-4">
                 <div className="flex flex-wrap gap-2">
@@ -2301,30 +2434,30 @@ export function SettingsPage({
 
         {isAdmin && activeTab === 'staff' && (
           <div className="grid gap-4 lg:grid-cols-5">
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden lg:col-span-3">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden lg:col-span-3">
               <SectionHeader
                 title={`Personal${staff.length > 0 ? ` (${staff.length})` : ''}`}
                 hint="Vendedores ven cocina, salón y caja. Cocineros solo cocina."
               />
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-line-soft">
                 {loadingStaff ? (
-                  <div className="p-6 flex items-center justify-center gap-2 text-slate-400">
+                  <div className="p-6 flex items-center justify-center gap-2 text-ink-muted">
                     <Loader2 className="w-4 h-4 animate-spin" /> Cargando…
                   </div>
                 ) : staff.length === 0 ? (
                   <div className="p-8 text-center">
-                    <div className="w-12 h-12 rounded-xl bg-slate-100 flex items-center justify-center mx-auto mb-3">
-                      <Users className="w-6 h-6 text-slate-300" />
+                    <div className="w-12 h-12 rounded-xl bg-canvas-deep flex items-center justify-center mx-auto mb-3">
+                      <Users className="w-6 h-6 text-ink-muted" />
                     </div>
-                    <p className="font-medium text-slate-700">Sin personal todavía</p>
-                    <p className="text-sm text-slate-400 mt-1">Agregalos con el formulario.</p>
+                    <p className="font-medium text-ink-soft">Sin personal todavía</p>
+                    <p className="text-sm text-ink-muted mt-1">Agregalos con el formulario.</p>
                   </div>
                 ) : (
                   staff.map((member) => (
-                    <div key={member.id} className="p-4 flex items-center justify-between hover:bg-slate-50">
+                    <div key={member.id} className="p-4 flex items-center justify-between hover:bg-canvas-deep">
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-800 truncate">{member.name}</p>
-                        <p className="text-xs text-slate-400 truncate">{member.email}</p>
+                        <p className="text-sm font-semibold text-ink truncate">{member.name}</p>
+                        <p className="text-xs text-ink-muted truncate">{member.email}</p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <select
@@ -2344,7 +2477,7 @@ export function SettingsPage({
                           onClick={() =>
                             setConfirmAction({ kind: 'reset-password', member })
                           }
-                          className="p-2 text-slate-400 hover:text-amber-600 hover:bg-amber-50 rounded-lg"
+                          className="p-2 text-ink-muted hover:text-amber-600 hover:bg-amber-50 rounded-lg"
                           aria-label={`Resetear contraseña de ${member.name}`}
                           title="Resetear contraseña"
                         >
@@ -2358,7 +2491,7 @@ export function SettingsPage({
                               name: member.name,
                             })
                           }
-                          className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                          className="p-2 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                           aria-label={`Quitar acceso a ${member.name}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -2370,32 +2503,32 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden lg:col-span-2">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden lg:col-span-2">
               <SectionHeader title="Agregar" hint="Si el email ya existe, se vincula. Si no, se crea." />
               <form onSubmit={handleCreateStaff} className="p-4 space-y-3">
                 <div className="grid gap-3">
                   <label className="block">
-                    <span className="block text-sm font-medium text-slate-600 mb-1">Nombre</span>
+                    <span className="block text-sm font-medium text-ink-soft mb-1">Nombre</span>
                     <input
                       value={newStaffName}
                       onChange={(e) => setNewStaffName(e.target.value)}
                       placeholder="Ej. María"
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                      className="w-full px-3 py-2 border border-line rounded-lg text-sm"
                     />
                   </label>
                   <label className="block">
-                    <span className="block text-sm font-medium text-slate-600 mb-1">Email</span>
+                    <span className="block text-sm font-medium text-ink-soft mb-1">Email</span>
                     <input
                       type="email"
                       value={newStaffEmail}
                       onChange={(e) => setNewStaffEmail(e.target.value)}
                       placeholder="maria@ejemplo.com"
-                      className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                      className="w-full px-3 py-2 border border-line rounded-lg text-sm"
                     />
                   </label>
                 </div>
                 <label className="block">
-                  <span className="block text-sm font-medium text-slate-600 mb-1">Tipo</span>
+                  <span className="block text-sm font-medium text-ink-soft mb-1">Tipo</span>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -2404,7 +2537,7 @@ export function SettingsPage({
                       className={`px-3 py-2 rounded-lg text-sm font-medium border transition-all duration-150 ${
                         newStaffKind === 'staff'
                           ? 'bg-teal-600 border-teal-600 text-white'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          : 'bg-surface border-line text-ink-soft hover:bg-canvas-deep'
                       }`}
                     >
                       Vendedor
@@ -2416,19 +2549,19 @@ export function SettingsPage({
                       className={`px-3 py-2 rounded-lg text-sm font-medium border transition-all duration-150 ${
                         newStaffKind === 'kitchen'
                           ? 'bg-amber-500 border-amber-500 text-white'
-                          : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                          : 'bg-surface border-line text-ink-soft hover:bg-canvas-deep'
                       }`}
                     >
                       Cocinero
                     </button>
                   </div>
-                  <span className="block text-xs text-slate-400 mt-1">
+                  <span className="block text-xs text-ink-muted mt-1">
                     {newStaffKind === 'kitchen' ? 'Solo ve Cocina.' : 'Ve cocina, salón y caja.'}
                   </span>
                 </label>
                 <label className="block">
-                  <span className="block text-sm font-medium text-slate-600 mb-1">
-                    Contraseña <span className="font-normal text-slate-400">(solo si la cuenta no existe · mín. 8)</span>
+                  <span className="block text-sm font-medium text-ink-soft mb-1">
+                    Contraseña <span className="font-normal text-ink-muted">(solo si la cuenta no existe · mín. 8)</span>
                   </span>
                   <div className="relative">
                     <input
@@ -2437,7 +2570,7 @@ export function SettingsPage({
                       onChange={(e) => setNewStaffPassword(e.target.value)}
                       placeholder="Solo para cuentas nuevas"
                       autoComplete="new-password"
-                      className="w-full pl-3 pr-28 py-2 border border-slate-200 rounded-lg text-sm"
+                      className="w-full pl-3 pr-28 py-2 border border-line rounded-lg text-sm"
                     />
                     <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
                       <button
@@ -2445,7 +2578,7 @@ export function SettingsPage({
                         onClick={handleGenerateStaffPassword}
                         title="Generar contraseña segura"
                         aria-label="Generar contraseña segura"
-                        className="p-1.5 text-slate-400 hover:text-teal-600 hover:bg-teal-50 rounded-lg transition-colors"
+                        className="p-1.5 text-ink-muted hover:text-teal-600 hover:bg-teal-50 rounded-lg transition-colors"
                       >
                         <Dices className="w-4 h-4" />
                       </button>
@@ -2454,7 +2587,7 @@ export function SettingsPage({
                         onClick={() => setShowStaffPassword((v) => !v)}
                         title={showStaffPassword ? 'Ocultar' : 'Mostrar'}
                         aria-label={showStaffPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                        className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors"
+                        className="p-1.5 text-ink-muted hover:text-ink-soft hover:bg-canvas-deep rounded-lg transition-colors"
                       >
                         {showStaffPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -2464,13 +2597,13 @@ export function SettingsPage({
                         disabled={!newStaffPassword}
                         title="Copiar para compartirla"
                         aria-label="Copiar contraseña"
-                        className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg transition-colors disabled:opacity-40"
+                        className="p-1.5 text-ink-muted hover:text-ink-soft hover:bg-canvas-deep rounded-lg transition-colors disabled:opacity-40"
                       >
                         {copiedStaffPassword ? <Check className="w-4 h-4 text-teal-600" /> : <Copy className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>
-                  <span className="block text-xs text-slate-400 mt-1">
+                  <span className="block text-xs text-ink-muted mt-1">
                     {copiedStaffPassword ? '¡Copiada! Compartila con el empleado.' : 'Generala con el dado y compartila con el empleado.'}
                   </span>
                 </label>
@@ -2479,7 +2612,7 @@ export function SettingsPage({
                 <button
                   type="submit"
                   disabled={submittingStaff}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-action hover:bg-action disabled:opacity-50 text-white rounded-lg text-sm font-medium"
                 >
                   {submittingStaff && <Loader2 className="w-4 h-4 animate-spin" />}
                   Agregar
@@ -2491,13 +2624,13 @@ export function SettingsPage({
 
         {activeTab === 'appearance' && (
           <div className="space-y-4">
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader
                 title="Estilo del menú"
                 hint="Elegí cómo se muestran los productos en el menú de pedidos y en la carta pública."
                 action={
                   savingMenuStyle ? (
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-muted">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       Guardando…
                     </span>
@@ -2514,20 +2647,20 @@ export function SettingsPage({
                     className={`flex flex-col gap-3 rounded-xl border-2 p-3 text-left transition-all duration-150 disabled:opacity-60 ${
                       menuStyle === 'photos'
                         ? 'border-teal-500 bg-teal-50/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        : 'border-line bg-surface hover:border-line'
                     }`}
                   >
-                    <div className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                    <div className="w-full rounded-lg border border-line bg-canvas-deep p-2.5">
                       <div className="mb-2 flex h-14 items-center justify-center rounded-md bg-gradient-to-br from-amber-100 to-slate-200">
-                        <ImageIcon className="h-5 w-5 text-slate-400" />
+                        <ImageIcon className="h-5 w-5 text-ink-muted" />
                       </div>
-                      <span className="mb-1.5 block h-2 w-20 rounded-full bg-slate-300" />
-                      <span className="block h-1.5 w-12 rounded-full bg-slate-200" />
+                      <span className="mb-1.5 block h-2 w-20 rounded-full bg-line" />
+                      <span className="block h-1.5 w-12 rounded-full bg-line" />
                     </div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-sm font-bold text-slate-800">Con fotos</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="text-sm font-bold text-ink">Con fotos</p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
                           Tarjetas grandes con imagen, descripción y precio.
                         </p>
                       </div>
@@ -2535,7 +2668,7 @@ export function SettingsPage({
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                           menuStyle === 'photos'
                             ? 'border-teal-600 bg-teal-600 text-white'
-                            : 'border-slate-300 bg-white text-transparent'
+                            : 'border-line bg-surface text-transparent'
                         }`}
                       >
                         <Check className="h-3 w-3" />
@@ -2551,18 +2684,18 @@ export function SettingsPage({
                     className={`flex flex-col gap-3 rounded-xl border-2 p-3 text-left transition-all duration-150 disabled:opacity-60 ${
                       menuStyle === 'list'
                         ? 'border-teal-500 bg-teal-50/40'
-                        : 'border-slate-200 bg-white hover:border-slate-300'
+                        : 'border-line bg-surface hover:border-line'
                     }`}
                   >
-                    <div className="w-full rounded-lg border border-slate-200 bg-slate-50 p-2.5">
+                    <div className="w-full rounded-lg border border-line bg-canvas-deep p-2.5">
                       {[0, 1, 2].map((row) => (
                         <div
                           key={row}
-                          className="flex items-center gap-2 border-b border-slate-200 py-1.5 last:border-0"
+                          className="flex items-center gap-2 border-b border-line py-1.5 last:border-0"
                         >
                           <div className="min-w-0 flex-1 space-y-1">
-                            <span className="block h-1.5 w-16 rounded-full bg-slate-300" />
-                            <span className="block h-1 w-10 rounded-full bg-slate-200" />
+                            <span className="block h-1.5 w-16 rounded-full bg-line" />
+                            <span className="block h-1 w-10 rounded-full bg-line" />
                           </div>
                           <span className="h-1.5 w-5 rounded-full bg-teal-300" />
                           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-teal-500 text-white">
@@ -2573,8 +2706,8 @@ export function SettingsPage({
                     </div>
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="text-sm font-bold text-slate-800">Sin fotos</p>
-                        <p className="mt-0.5 text-xs text-slate-500">
+                        <p className="text-sm font-bold text-ink">Sin fotos</p>
+                        <p className="mt-0.5 text-xs text-ink-muted">
                           Lista compacta: más productos por pantalla y carga más rápida.
                         </p>
                       </div>
@@ -2582,7 +2715,7 @@ export function SettingsPage({
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
                           menuStyle === 'list'
                             ? 'border-teal-600 bg-teal-600 text-white'
-                            : 'border-slate-300 bg-white text-transparent'
+                            : 'border-line bg-surface text-transparent'
                         }`}
                       >
                         <Check className="h-3 w-3" />
@@ -2595,13 +2728,13 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader
                 title="Tema de colores"
                 hint="Elegí un preset o creá tu propio tema para el menú de pedidos y la carta pública."
                 action={
                   savingMenuTheme ? (
-                    <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-400">
+                    <span className="inline-flex items-center gap-2 text-xs font-medium text-ink-muted">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       Guardando…
                     </span>
@@ -2622,7 +2755,7 @@ export function SettingsPage({
                         className={`rounded-xl border-2 p-2.5 text-left transition-all duration-150 disabled:opacity-60 ${
                           selected
                             ? 'border-teal-500 bg-teal-50/40'
-                            : 'border-slate-200 bg-white hover:border-slate-300'
+                            : 'border-line bg-surface hover:border-line'
                         }`}
                       >
                         <span className="flex overflow-hidden rounded-md border border-black/5">
@@ -2636,10 +2769,10 @@ export function SettingsPage({
                         </span>
                         <span className="mt-2 flex items-center justify-between gap-2">
                           <span>
-                            <span className="block text-sm font-semibold text-slate-800">
+                            <span className="block text-sm font-semibold text-ink">
                               {preset.name}
                             </span>
-                            <span className="block text-[11px] text-slate-500">
+                            <span className="block text-[11px] text-ink-muted">
                               {preset.description}
                             </span>
                           </span>
@@ -2658,7 +2791,7 @@ export function SettingsPage({
                       className={`rounded-xl border-2 p-2.5 text-left transition-all duration-150 disabled:opacity-60 ${
                         customThemeActive
                           ? 'border-teal-500 bg-teal-50/40'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
+                          : 'border-line bg-surface hover:border-line'
                       }`}
                     >
                       <span className="flex overflow-hidden rounded-md border border-black/5">
@@ -2672,10 +2805,10 @@ export function SettingsPage({
                       </span>
                       <span className="mt-2 flex items-center justify-between gap-2">
                         <span>
-                          <span className="block truncate text-sm font-semibold text-slate-800">
+                          <span className="block truncate text-sm font-semibold text-ink">
                             {customTheme.name}
                           </span>
-                          <span className="block text-[11px] text-slate-500">
+                          <span className="block text-[11px] text-ink-muted">
                             Tema personalizado
                           </span>
                         </span>
@@ -2688,15 +2821,15 @@ export function SettingsPage({
                     <button
                       type="button"
                       onClick={openCustomThemeEditor}
-                      className="rounded-xl border-2 border-dashed border-slate-300 p-2.5 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/30"
+                      className="rounded-xl border-2 border-dashed border-line p-2.5 text-left transition-colors hover:border-teal-400 hover:bg-teal-50/30"
                     >
-                      <span className="flex h-7 items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400">
+                      <span className="flex h-7 items-center justify-center rounded-md border border-dashed border-line text-ink-muted">
                         <Plus className="h-3.5 w-3.5" />
                       </span>
-                      <span className="mt-2 block text-sm font-semibold text-slate-700">
+                      <span className="mt-2 block text-sm font-semibold text-ink-soft">
                         Crear tema
                       </span>
-                      <span className="block text-[11px] text-slate-500">
+                      <span className="block text-[11px] text-ink-muted">
                         Con tus propios colores
                       </span>
                     </button>
@@ -2704,7 +2837,7 @@ export function SettingsPage({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-ink-muted">
                     Los cambios se aplican al instante en el menú y la carta.
                   </p>
                   <div className="flex items-center gap-3">
@@ -2712,7 +2845,7 @@ export function SettingsPage({
                       type="button"
                       onClick={() => void handleApplyTheme(DEFAULT_MENU_THEME)}
                       disabled={savingMenuTheme || sameMenuTheme(menuTheme, DEFAULT_MENU_THEME)}
-                      className="text-sm font-medium text-slate-500 hover:text-slate-800 disabled:opacity-40"
+                      className="text-sm font-medium text-ink-muted hover:text-ink disabled:opacity-40"
                     >
                       Restablecer
                     </button>
@@ -2739,15 +2872,15 @@ export function SettingsPage({
                 )}
 
                 {customThemeEditorOpen && (
-                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="space-y-3 rounded-xl border border-line bg-canvas-deep/70 p-3">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-slate-700">
+                      <p className="text-sm font-semibold text-ink-soft">
                         {customTheme ? 'Editar tema personalizado' : 'Crear tema personalizado'}
                       </p>
                       <button
                         type="button"
                         onClick={closeCustomThemeEditor}
-                        className="text-sm font-medium text-slate-500 hover:text-slate-700"
+                        className="text-sm font-medium text-ink-muted hover:text-ink-soft"
                       >
                         Cancelar
                       </button>
@@ -2755,7 +2888,7 @@ export function SettingsPage({
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
                     <label className="block flex-1">
-                      <span className="mb-1 block text-xs font-semibold text-slate-600">
+                      <span className="mb-1 block text-xs font-semibold text-ink-soft">
                         Nombre del tema personalizado
                       </span>
                       <input
@@ -2769,14 +2902,14 @@ export function SettingsPage({
                         }}
                         placeholder="Ej. Mi café de barrio"
                         maxLength={MAX_CUSTOM_THEME_NAME}
-                        className="w-full px-3 py-2 border border-slate-200 rounded-lg text-sm"
+                        className="w-full px-3 py-2 border border-line rounded-lg text-sm"
                       />
                     </label>
                     <button
                       type="button"
                       onClick={handleSaveCustomTheme}
                       disabled={savingMenuTheme}
-                      className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white rounded-lg text-sm font-medium"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2 bg-action hover:bg-action disabled:opacity-50 text-white rounded-lg text-sm font-medium"
                     >
                       {savingMenuTheme ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
@@ -2788,14 +2921,14 @@ export function SettingsPage({
                   </div>
 
                   {customTheme && (
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-ink-muted">
                       Tema guardado: <span className="font-semibold">{customTheme.name}</span>.
                       Tocá su tarjeta para volver a aplicarlo.
                     </p>
                   )}
 
                   <div>
-                    <p className="mb-2 text-xs font-semibold text-slate-600">
+                    <p className="mb-2 text-xs font-semibold text-ink-soft">
                       Colores del tema
                     </p>
                     <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
@@ -2815,7 +2948,7 @@ export function SettingsPage({
                     )}
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 p-3" style={themeStyle(customThemeDraft)}>
+                  <div className="rounded-xl border border-line p-3" style={themeStyle(customThemeDraft)}>
                     <div className="rounded-xl bg-[var(--menu-bg)] p-3">
                       <div className="flex items-center justify-between gap-3">
                         <div>
@@ -2849,7 +2982,7 @@ export function SettingsPage({
                 )}
 
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-ink-muted">
                     Los colores se aplican al menú de pedidos y a la carta pública.
                   </p>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -2875,16 +3008,6 @@ export function SettingsPage({
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     )}
-                    <a
-                      href={modernMenuUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Vista previa interna, no es el menú que usan los clientes"
-                      className="inline-flex items-center gap-1 text-sm font-medium text-slate-500 hover:text-slate-800"
-                    >
-                      Vista previa experimental
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
                   </div>
                 </div>
               </div>
@@ -2902,13 +3025,13 @@ export function SettingsPage({
                 <button
                   type="button"
                   onClick={() => loadMenuData()}
-                  className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium"
+                  className="px-4 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium"
                 >
                   Reintentar
                 </button>
               </div>
             )}
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader
                 title={`Categorías${categories.length > 0 ? ` (${categories.length})` : ''}`}
                 hint="Agrupan los productos en el QR. Usá las flechas para ordenarlas en el menú."
@@ -2918,7 +3041,7 @@ export function SettingsPage({
                     <button
                       onClick={handleSeedMenu}
                       disabled={seeding}
-                      className="inline-flex items-center gap-2 px-3 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-lg text-sm font-medium transition-all duration-150 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 px-3 py-2 bg-surface border border-line hover:bg-canvas-deep text-ink-soft rounded-lg text-sm font-medium transition-all duration-150 disabled:opacity-50"
                     >
                       {seeding ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
                       {seeding ? 'Generando…' : 'Ejemplo'}
@@ -2926,7 +3049,7 @@ export function SettingsPage({
                   )}
                   <button
                     onClick={() => { setEditingCategory(null); setNewCategoryName(''); setNewCategoryKind('food'); setCategoryError(''); setShowCategoryModal(true); }}
-                    className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium transition-all duration-150"
+                    className="flex items-center gap-2 px-3 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium transition-all duration-150"
                   >
                     <Plus className="w-4 h-4" />
                     Nueva
@@ -2937,10 +3060,10 @@ export function SettingsPage({
 
               <div className="p-4">
                 {loading ? (
-                  <div className="text-center py-4"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></div>
+                  <div className="text-center py-4"><Loader2 className="w-5 h-5 animate-spin mx-auto text-ink-muted" /></div>
                 ) : categories.length === 0 ? (
                   <div className="text-center py-6">
-                    <p className="text-slate-400 mb-4">No hay categorías</p>
+                    <p className="text-ink-muted mb-4">No hay categorías</p>
                     <button
                       onClick={handleSeedMenu}
                       disabled={seeding}
@@ -2954,8 +3077,8 @@ export function SettingsPage({
                 ) : (
                   <div className="flex flex-wrap gap-2">
                     {categories.map((category, index) => (
-                      <div key={category.id} className="flex items-center gap-1.5 px-3 py-2 bg-slate-100 rounded-lg">
-                        <span className="text-sm font-medium text-slate-700">{category.name}</span>
+                      <div key={category.id} className="flex items-center gap-1.5 px-3 py-2 bg-canvas-deep rounded-lg">
+                        <span className="text-sm font-medium text-ink-soft">{category.name}</span>
                         {(category.kind ?? 'food') === 'drink' && (
                           <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 uppercase tracking-wide">
                             Bebidas
@@ -2968,7 +3091,7 @@ export function SettingsPage({
                             disabled={index === 0 || reorderingCategories}
                             aria-label={`Mover ${category.name} hacia arriba`}
                             title="Mover arriba"
-                            className="p-1 text-slate-400 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
+                            className="p-1 text-ink-muted hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-ink-muted"
                           >
                             <ChevronUp className="w-3.5 h-3.5" />
                           </button>
@@ -2978,12 +3101,12 @@ export function SettingsPage({
                             disabled={index === categories.length - 1 || reorderingCategories}
                             aria-label={`Mover ${category.name} hacia abajo`}
                             title="Mover abajo"
-                            className="p-1 text-slate-400 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
+                            className="p-1 text-ink-muted hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-ink-muted"
                           >
                             <ChevronDown className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <button onClick={() => { setEditingCategory(category); setNewCategoryName(category.name); setNewCategoryKind(category.kind ?? 'food'); setCategoryError(''); setShowCategoryModal(true); }} className="p-1 text-slate-400 hover:text-indigo-600" aria-label={`Editar ${category.name}`}>
+                        <button onClick={() => { setEditingCategory(category); setNewCategoryName(category.name); setNewCategoryKind(category.kind ?? 'food'); setCategoryError(''); setShowCategoryModal(true); }} className="p-1 text-ink-muted hover:text-indigo-600" aria-label={`Editar ${category.name}`}>
                           <Edit3 className="w-3 h-3" />
                         </button>
                         <button
@@ -2994,7 +3117,7 @@ export function SettingsPage({
                               name: category.name,
                             })
                           }
-                          className="p-1 text-slate-400 hover:text-rose-600"
+                          className="p-1 text-ink-muted hover:text-rose-600"
                           aria-label={`Eliminar ${category.name}`}
                         >
                           <Trash2 className="w-3 h-3" />
@@ -3006,7 +3129,7 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+            <div className="bg-surface rounded-xl border border-line overflow-hidden">
               <SectionHeader
                 title={`Productos${menuItems.length > 0 ? ` (${menuItems.length})` : ''}`}
                 hint="Tocá el tilde para pausar un producto sin borrarlo."
@@ -3016,7 +3139,7 @@ export function SettingsPage({
                      if (categories.length === 0) { setConfirmAction({ kind: 'no-categories' }); return; }
                      setEditingItem(null); setNewItemName(''); setNewItemPrice(''); setNewItemCategory(categories[0].id); setNewItemImageUrl(''); setNewItemDescription(''); setNewItemIngredients(''); setNewItemTags([]); setNewItemFeatured(false); setNewItemStock(''); setNewItemScheduleEnabled(false); setNewItemScheduleDays([]); setNewItemScheduleFrom(''); setNewItemScheduleTo(''); setNewItemOptionGroups([]); setImageError(''); setItemError(''); setShowItemModal(true);
                   }}
-                  className="flex items-center gap-2 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-sm font-medium transition-all duration-150"
+                  className="flex items-center gap-2 px-3 py-2 bg-action hover:bg-action text-white rounded-lg text-sm font-medium transition-all duration-150"
                 >
                   <Plus className="w-4 h-4" />
                   Nuevo producto
@@ -3024,28 +3147,28 @@ export function SettingsPage({
                 }
               />
 
-              <div className="divide-y divide-slate-100">
+              <div className="divide-y divide-line-soft">
                 {loading ? (
-                  <div className="p-6 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-slate-400" /></div>
+                  <div className="p-6 text-center"><Loader2 className="w-5 h-5 animate-spin mx-auto text-ink-muted" /></div>
                 ) : menuItems.length === 0 ? (
-                  <div className="p-6 text-center text-slate-400">No hay productos en el menú</div>
+                  <div className="p-6 text-center text-ink-muted">No hay productos en el menú</div>
                 ) : (
                   categories.map((category) => {
                     const categoryItems = menuItems.filter(i => i.categoryId === category.id);
                     if (categoryItems.length === 0) return null;
                     return (
                       <div key={category.id}>
-                        <div className="px-4 py-2 bg-slate-50 text-sm font-medium text-slate-500">{category.name}</div>
+                        <div className="px-4 py-2 bg-canvas-deep text-sm font-medium text-ink-muted">{category.name}</div>
                         {categoryItems.map((item) => (
-                          <div key={item.id} className="p-4 flex items-center justify-between hover:bg-slate-50">
+                          <div key={item.id} className="p-4 flex items-center justify-between hover:bg-canvas-deep">
                             <div className="flex items-center gap-3 min-w-0">
-                              <button onClick={() => handleToggleItemAvailability(item.id, item.available)} className={`w-6 h-6 shrink-0 rounded flex items-center justify-center transition-all duration-150 ${item.available ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-400'}`}>
+                              <button onClick={() => handleToggleItemAvailability(item.id, item.available)} className={`w-6 h-6 shrink-0 rounded flex items-center justify-center transition-all duration-150 ${item.available ? 'bg-teal-600 text-white' : 'bg-line text-ink-muted'}`}>
                                 <Check className="w-3.5 h-3.5" />
                               </button>
                               <div className="min-w-0">
                                 <div className="flex items-center gap-1.5">
                                   {item.featured && <Star className="w-4 h-4 shrink-0 fill-amber-400 text-amber-400" aria-label="Destacado" />}
-                                  <p className={`font-medium truncate ${item.available ? 'text-slate-800' : 'text-slate-400'}`}>{item.name}</p>
+                                  <p className={`font-medium truncate ${item.available ? 'text-ink' : 'text-ink-muted'}`}>{item.name}</p>
                                 </div>
                                 <p className="text-sm font-semibold text-indigo-600">{currencySymbol}{item.price.toFixed(2)}</p>
                                 {item.tags.length > 0 && (
@@ -3054,14 +3177,14 @@ export function SettingsPage({
                                       <TagBadge key={tag} meta={resolveTagMeta(tag, customTags)} />
                                     ))}
                                     {item.tags.length > 4 && (
-                                      <span className="text-xs text-slate-400 font-medium">+{item.tags.length - 4}</span>
+                                      <span className="text-xs text-ink-muted font-medium">+{item.tags.length - 4}</span>
                                     )}
                                   </div>
                                 )}
                                 {((item.optionGroups?.length ?? 0) > 0 ||
                                   (item.stock !== null && item.stock !== undefined) ||
                                   item.schedule) && (
-                                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold text-slate-400">
+                                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] font-semibold text-ink-muted">
                                     {(item.optionGroups?.length ?? 0) > 0 && (
                                       <span className="inline-flex items-center gap-0.5">
                                         <SlidersHorizontal className="w-3 h-3" />
@@ -3084,12 +3207,12 @@ export function SettingsPage({
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
-                               <button onClick={() => { setEditingItem(item); setNewItemName(item.name); setNewItemPrice(String(item.price)); setNewItemCategory(item.categoryId); setNewItemImageUrl(item.imageUrl ?? ''); setNewItemDescription(item.description ?? ''); setNewItemIngredients(item.ingredients ?? ''); setNewItemTags(item.tags); setNewItemFeatured(item.featured); setNewItemStock(item.stock == null ? '' : String(item.stock)); setNewItemScheduleEnabled(Boolean(item.schedule)); setNewItemScheduleDays(item.schedule?.days ?? []); setNewItemScheduleFrom(item.schedule?.from ?? ''); setNewItemScheduleTo(item.schedule?.to ?? ''); setNewItemOptionGroups(item.optionGroups ?? []); setImageError(''); setItemError(''); setShowItemModal(true); }} className="p-2 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
+                               <button onClick={() => { setEditingItem(item); setNewItemName(item.name); setNewItemPrice(String(item.price)); setNewItemCategory(item.categoryId); setNewItemImageUrl(item.imageUrl ?? ''); setNewItemDescription(item.description ?? ''); setNewItemIngredients(item.ingredients ?? ''); setNewItemTags(item.tags); setNewItemFeatured(item.featured); setNewItemStock(item.stock == null ? '' : String(item.stock)); setNewItemScheduleEnabled(Boolean(item.schedule)); setNewItemScheduleDays(item.schedule?.days ?? []); setNewItemScheduleFrom(item.schedule?.from ?? ''); setNewItemScheduleTo(item.schedule?.to ?? ''); setNewItemOptionGroups(item.optionGroups ?? []); setImageError(''); setItemError(''); setShowItemModal(true); }} className="p-2 text-ink-muted hover:text-indigo-600 hover:bg-indigo-50 rounded-lg">
                                 <Edit3 className="w-4 h-4" />
                               </button>
                               <button
                                 onClick={() => { setDeleteItemError(''); setDeletingItem(item); }}
-                                className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                                className="p-2 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                                 aria-label={`Eliminar ${item.name}`}
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -3108,27 +3231,27 @@ export function SettingsPage({
 
         {activeTab === 'qrs' && (
           <div className="space-y-4">
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
               <div className="grid gap-0 md:grid-cols-[minmax(0,1fr)_260px]">
                 <div className="p-4 sm:p-5">
                   <span className="inline-flex items-center gap-1.5 rounded-full bg-teal-50 px-2.5 py-1 text-[10px] font-bold uppercase tracking-widest text-teal-700">
                     <ExternalLink className="h-3 w-3" />
                     Para compartir
                   </span>
-                  <h2 className="mt-2 text-lg font-bold text-slate-800">Carta pública</h2>
-                  <p className="mt-1 max-w-xl text-sm text-slate-500">
+                  <h2 className="mt-2 text-lg font-bold text-ink">Carta pública</h2>
+                  <p className="mt-1 max-w-xl text-sm text-ink-muted">
                     Para Instagram, WhatsApp o la puerta del local. Muestra el menú actualizado y no permite pedir.
                   </p>
                   <div className="mt-4 flex items-stretch gap-2">
-                    <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                      <Link2 className="h-4 w-4 shrink-0 text-slate-400" />
-                      <span className="truncate text-xs text-slate-500">{cartaUrl || 'Cargando…'}</span>
+                    <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line bg-canvas-deep px-3 py-2.5">
+                      <Link2 className="h-4 w-4 shrink-0 text-ink-muted" />
+                      <span className="truncate text-xs text-ink-muted">{cartaUrl || 'Cargando…'}</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => void copyQrLink(cartaUrl, 'share')}
                       disabled={!cartaUrl}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-action px-3 py-2 text-xs font-semibold text-white hover:bg-action disabled:opacity-50"
                     >
                       {copiedQrKey === 'share' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                       {copiedQrKey === 'share' ? 'Copiado' : 'Copiar'}
@@ -3139,7 +3262,7 @@ export function SettingsPage({
                       type="button"
                       onClick={() => { if (cartaUrl) window.open(cartaUrl, '_blank', 'noopener,noreferrer'); }}
                       disabled={!cartaUrl}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft hover:bg-canvas-deep disabled:opacity-50"
                     >
                       Abrir carta
                       <ExternalLink className="h-3.5 w-3.5" />
@@ -3150,7 +3273,7 @@ export function SettingsPage({
                         target="_blank"
                         rel="noreferrer"
                         title="Abre el menú sin mesa, solo para probarlo"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-slate-500 hover:text-slate-800"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-ink-muted hover:text-ink"
                       >
                         Probar menú
                         <ExternalLink className="h-3 w-3" />
@@ -3158,26 +3281,26 @@ export function SettingsPage({
                     )}
                   </div>
                 </div>
-                <div className="flex flex-col items-center justify-center gap-2 border-t border-slate-100 bg-slate-50 p-4 md:border-l md:border-t-0">
+                <div className="flex flex-col items-center justify-center gap-2 border-t border-line-soft bg-canvas-deep p-4 md:border-l md:border-t-0">
                   {shareQr ? (
                     <>
                       {/* eslint-disable-next-line @next/next/no-img-element -- QR generado como data URL; next/image no lo optimiza. */}
                       <img
                         src={shareQr}
                         alt="QR de la carta pública"
-                        className="h-32 w-32 rounded-xl border border-slate-200 bg-white p-2"
+                        className="h-32 w-32 rounded-xl border border-line bg-surface p-2"
                       />
                       <button
                         type="button"
                         onClick={() => downloadDataUrl(shareQr, 'carta-qr.png')}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-soft hover:text-ink"
                       >
                         <Download className="h-3.5 w-3.5" />
                         Descargar QR
                       </button>
                     </>
                   ) : (
-                    <div className="flex h-32 w-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-200 bg-white text-slate-400">
+                    <div className="flex h-32 w-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-surface text-ink-muted">
                       {shareQrLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <QrCode className="h-6 w-6" />}
                       <span className="text-[11px]">{shareQrLoading ? 'Generando…' : restaurantId ? 'Sin QR' : 'Sin link'}</span>
                     </div>
@@ -3186,7 +3309,7 @@ export function SettingsPage({
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <div className="overflow-hidden rounded-xl border border-line bg-surface">
               <SectionHeader
                 title={`QR de mesas${tables.length > 0 ? ` (${tables.length})` : ''}`}
                 hint="Cada mesa tiene su QR firmado: al escanearlo, el menú abre con la mesa ya elegida."
@@ -3196,7 +3319,7 @@ export function SettingsPage({
                       type="button"
                       onClick={() => setTableQrsRefresh((value) => value + 1)}
                       disabled={tableQrsLoading || tables.length === 0}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft hover:bg-canvas-deep disabled:opacity-50"
                     >
                       <RefreshCw className={`h-4 w-4 ${tableQrsLoading ? 'animate-spin' : ''}`} />
                       Actualizar
@@ -3205,7 +3328,7 @@ export function SettingsPage({
                       type="button"
                       onClick={handlePrintAll}
                       disabled={generatingCard || tables.length === 0}
-                      className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                      className="inline-flex items-center gap-2 rounded-lg bg-action px-3 py-2 text-sm font-medium text-white hover:bg-action disabled:opacity-50"
                     >
                       {generatingCard ? <Loader2 className="h-4 w-4 animate-spin" /> : <Printer className="h-4 w-4" />}
                       Imprimir todas
@@ -3214,23 +3337,23 @@ export function SettingsPage({
                 }
               />
 
-              <div className="border-b border-slate-100 p-3 sm:p-4">
+              <div className="border-b border-line-soft p-3 sm:p-4">
                 <div className="flex flex-col gap-2 sm:flex-row">
                   <label className="relative flex-1">
                     <span className="sr-only">Buscar mesa o zona</span>
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted" />
                     <input
                       value={qrSearch}
                       onChange={(event) => setQrSearch(event.target.value)}
                       placeholder="Buscar mesa o zona…"
-                      className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-sm"
+                      className="w-full rounded-lg border border-line py-2 pl-9 pr-3 text-sm"
                     />
                   </label>
                   <select
                     value={qrZoneFilter}
                     onChange={(event) => setQrZoneFilter(event.target.value)}
                     aria-label="Filtrar por zona"
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm sm:w-52"
+                    className="rounded-lg border border-line bg-surface px-3 py-2 text-sm sm:w-52"
                   >
                     <option value="">Todas las zonas</option>
                     {qrZoneOptions.map((zone) => (
@@ -3241,7 +3364,7 @@ export function SettingsPage({
                   </select>
                 </div>
                 {tables.length > 0 && (
-                  <p className="mt-2 text-xs text-slate-400">
+                  <p className="mt-2 text-xs text-ink-muted">
                     {visibleTables.length === tables.length
                       ? `${tables.length} ${tables.length === 1 ? 'mesa' : 'mesas'} listas para imprimir.`
                       : `${visibleTables.length} de ${tables.length} mesas.`}
@@ -3251,20 +3374,20 @@ export function SettingsPage({
 
               <div className="p-3 sm:p-4">
                 {loadingTables ? (
-                  <p className="flex items-center gap-2 text-sm text-slate-400">
+                  <p className="flex items-center gap-2 text-sm text-ink-muted">
                     <Loader2 className="h-4 w-4 animate-spin" /> Cargando mesas…
                   </p>
                 ) : tables.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center">
-                    <QrCode className="mx-auto h-8 w-8 text-slate-300" />
-                    <p className="mt-2 font-medium text-slate-700">Todavía no hay mesas</p>
-                    <p className="mt-1 text-sm text-slate-400">
+                  <div className="rounded-xl border border-dashed border-line p-6 text-center">
+                    <QrCode className="mx-auto h-8 w-8 text-ink-muted" />
+                    <p className="mt-2 font-medium text-ink-soft">Todavía no hay mesas</p>
+                    <p className="mt-1 text-sm text-ink-muted">
                       Creá las mesas del salón y cada una va a tener su QR listo para imprimir.
                     </p>
                     <button
                       type="button"
                       onClick={() => setActiveTab('zones')}
-                      className="mt-3 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
+                      className="mt-3 inline-flex items-center gap-2 rounded-lg bg-action px-3 py-2 text-sm font-medium text-white hover:bg-action"
                     >
                       <MapPin className="h-4 w-4" />
                       Configurar mesas
@@ -3272,7 +3395,7 @@ export function SettingsPage({
                   </div>
                 ) : visibleTables.length === 0 ? (
                   <div className="p-6 text-center">
-                    <p className="text-sm text-slate-500">No hay mesas con ese filtro.</p>
+                    <p className="text-sm text-ink-muted">No hay mesas con ese filtro.</p>
                     <button
                       type="button"
                       onClick={() => { setQrSearch(''); setQrZoneFilter(''); }}
@@ -3290,24 +3413,24 @@ export function SettingsPage({
                         ? buildTableMenuUrl(publicOrigin, restaurantId, table.number, table.publicToken)
                         : '';
                       return (
-                        <div key={table.id} className="flex flex-col rounded-xl border border-slate-200 p-3 transition-colors hover:border-slate-300">
+                        <div key={table.id} className="flex flex-col rounded-xl border border-line p-3 transition-colors hover:border-line">
                           <button
                             type="button"
                             onClick={() => openTableQrPreview(table)}
                             title="Ver tarjeta"
                             aria-label={`Ver tarjeta QR de la mesa ${table.number}`}
-                            className="group block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2"
+                            className="group block rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2"
                           >
-                            <div className="flex aspect-square items-center justify-center rounded-lg bg-slate-50 p-3">
+                            <div className="flex aspect-square items-center justify-center rounded-lg bg-canvas-deep p-3">
                               {qrDataUrl ? (
                                 // eslint-disable-next-line @next/next/no-img-element -- QR generado como data URL; next/image no lo optimiza.
                                 <img
                                   src={qrDataUrl}
                                   alt={`QR de ${zoneName} · Mesa ${table.number}`}
-                                  className="h-full w-full bg-white transition-opacity group-hover:opacity-80"
+                                  className="h-full w-full bg-surface transition-opacity group-hover:opacity-80"
                                 />
                               ) : (
-                                <div className="flex flex-col items-center gap-2 text-slate-400">
+                                <div className="flex flex-col items-center gap-2 text-ink-muted">
                                   {tableQrsLoading ? <Loader2 className="h-6 w-6 animate-spin" /> : <QrCode className="h-6 w-6" />}
                                   <span className="text-xs">{tableQrsLoading ? 'Generando…' : 'Sin QR'}</span>
                                 </div>
@@ -3316,8 +3439,8 @@ export function SettingsPage({
                           </button>
                           <div className="mt-3 flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="font-bold text-slate-800">Mesa {table.number}</p>
-                              <p className="truncate text-xs text-slate-400">{zoneName}</p>
+                              <p className="font-bold text-ink">Mesa {table.number}</p>
+                              <p className="truncate text-xs text-ink-muted">{zoneName}</p>
                             </div>
                             <button
                               type="button"
@@ -3325,7 +3448,7 @@ export function SettingsPage({
                               disabled={!menuUrl}
                               title="Abrir menú de la mesa"
                               aria-label={`Abrir menú de la mesa ${table.number}`}
-                              className="shrink-0 rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-40"
+                              className="shrink-0 rounded-lg p-2 text-ink-muted hover:bg-canvas-deep hover:text-ink-soft disabled:opacity-40"
                             >
                               <ExternalLink className="h-4 w-4" />
                             </button>
@@ -3337,7 +3460,7 @@ export function SettingsPage({
                               disabled={!qrDataUrl}
                               title="Descargar tarjeta PNG"
                               aria-label={`Descargar tarjeta QR de la mesa ${table.number}`}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 py-2 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-action py-2 text-xs font-medium text-white hover:bg-action disabled:opacity-50"
                             >
                               <Download className="h-3.5 w-3.5" />
                               Descargar
@@ -3348,7 +3471,7 @@ export function SettingsPage({
                               disabled={!qrDataUrl}
                               title="Imprimir tarjeta"
                               aria-label={`Imprimir tarjeta QR de la mesa ${table.number}`}
-                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface py-2 text-xs font-medium text-ink-soft hover:bg-canvas-deep disabled:opacity-50"
                             >
                               <Printer className="h-3.5 w-3.5" />
                               Imprimir
@@ -3366,7 +3489,7 @@ export function SettingsPage({
                     <button
                       type="button"
                       onClick={() => { setTableQrsError(''); setTableQrsRefresh((value) => value + 1); }}
-                      className="shrink-0 rounded-md bg-white px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                      className="shrink-0 rounded-md bg-surface px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                     >
                       Reintentar
                     </button>
@@ -3383,7 +3506,7 @@ export function SettingsPage({
 
       {qrPreviewTable && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-overlay p-4 backdrop-blur-sm"
           role="presentation"
           onClick={() => setQrPreviewTableId(null)}
         >
@@ -3391,21 +3514,21 @@ export function SettingsPage({
             role="dialog"
             aria-modal="true"
             aria-labelledby="qr-preview-title"
-            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-xl bg-white shadow-2xl"
+            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-xl bg-surface shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="sticky top-0 flex items-start justify-between gap-3 border-b border-slate-100 bg-white p-4">
+            <div className="sticky top-0 flex items-start justify-between gap-3 border-b border-line-soft bg-surface p-4">
               <div>
-                <h3 id="qr-preview-title" className="font-bold text-slate-800">
+                <h3 id="qr-preview-title" className="font-bold text-ink">
                   Mesa {qrPreviewTable.number} · {qrPreviewZoneName}
                 </h3>
-                <p className="text-xs text-slate-500">Tarjeta lista para plastificar</p>
+                <p className="text-xs text-ink-muted">Tarjeta lista para plastificar</p>
               </div>
               <button
                 type="button"
                 onClick={() => setQrPreviewTableId(null)}
                 aria-label="Cerrar vista previa"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-canvas-deep hover:text-ink-soft"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -3418,15 +3541,15 @@ export function SettingsPage({
                 zoneName={qrPreviewZoneName}
                 tableNumber={qrPreviewTable.number}
               />
-              <div className="mt-4 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate text-xs text-slate-500">
+              <div className="mt-4 flex items-center gap-2 rounded-lg border border-line bg-canvas-deep px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-xs text-ink-muted">
                   {qrPreviewUrl || 'Link no disponible'}
                 </span>
                 <button
                   type="button"
                   onClick={() => void copyQrLink(qrPreviewUrl, qrPreviewTable.id)}
                   disabled={!qrPreviewUrl}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-white px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 disabled:opacity-50"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-surface px-2 py-1.5 text-xs font-semibold text-ink-soft hover:text-ink disabled:opacity-50"
                 >
                   {copiedQrKey === qrPreviewTable.id ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
                   {copiedQrKey === qrPreviewTable.id ? 'Copiado' : 'Copiar'}
@@ -3437,7 +3560,7 @@ export function SettingsPage({
                   type="button"
                   onClick={() => { if (qrPreviewUrl) window.open(qrPreviewUrl, '_blank', 'noopener,noreferrer'); }}
                   disabled={!qrPreviewUrl}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface py-2.5 text-sm font-medium text-ink-soft hover:bg-canvas-deep disabled:opacity-50"
                 >
                   <ExternalLink className="h-4 w-4" />
                   Abrir
@@ -3446,7 +3569,7 @@ export function SettingsPage({
                   type="button"
                   onClick={() => { void downloadTableQr(qrPreviewTable); }}
                   disabled={!qrPreviewQr}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface py-2.5 text-sm font-medium text-ink-soft hover:bg-canvas-deep disabled:opacity-50"
                 >
                   <Download className="h-4 w-4" />
                   PNG
@@ -3467,36 +3590,43 @@ export function SettingsPage({
       )}
 
       {showZoneModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-800">{editingZone ? 'Editar Zona' : 'Nueva Zona'}</h3>
-              <button onClick={() => setShowZoneModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"><X className="w-5 h-5" /></button>
+        <Dialog
+          open
+          onClose={() => setShowZoneModal(false)}
+          labelledBy="zone-modal-title"
+          className="bg-surface rounded-xl w-full max-w-md overflow-hidden shadow-2xl"
+        >
+            <div className="flex items-center justify-between p-4 border-b border-line-soft">
+              <h3 id="zone-modal-title" className="text-base font-bold text-ink">{editingZone ? 'Editar Zona' : 'Nueva Zona'}</h3>
+              <button onClick={() => setShowZoneModal(false)} aria-label="Cerrar" className="p-1.5 text-ink-muted hover:text-ink-soft rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-4">
-              <label className="block text-sm font-medium text-slate-600 mb-2">Nombre de la Zona</label>
-              <input type="text" value={newZoneName} onChange={(e) => setNewZoneName(e.target.value)} placeholder="Ej: Terraza VIP" className="w-full px-3 py-2.5 border border-slate-200 rounded-lg" autoFocus />
+              <label className="block text-sm font-medium text-ink-soft mb-2">Nombre de la Zona</label>
+              <input type="text" value={newZoneName} onChange={(e) => setNewZoneName(e.target.value)} placeholder="Ej: Terraza VIP" className="w-full px-3 py-2.5 border border-line rounded-lg" autoFocus />
               {zoneError && <p className="text-sm text-rose-600 mt-2">{zoneError}</p>}
             </div>
-            <div className="flex gap-3 p-4 bg-slate-50">
-              <button onClick={() => setShowZoneModal(false)} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100">Cancelar</button>
+            <div className="flex gap-3 p-4 bg-canvas-deep">
+              <button onClick={() => setShowZoneModal(false)} className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep">Cancelar</button>
               <button onClick={handleSaveZone} disabled={submittingZone} className="flex-1 py-2.5 bg-teal-600 text-white rounded-lg font-medium hover:bg-teal-700 disabled:opacity-50">{submittingZone ? 'Guardando...' : 'Guardar'}</button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {showCategoryModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-800">{editingCategory ? 'Editar Categoría' : 'Nueva Categoría'}</h3>
-              <button onClick={() => setShowCategoryModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"><X className="w-5 h-5" /></button>
+        <Dialog
+          open
+          onClose={() => setShowCategoryModal(false)}
+          labelledBy="category-modal-title"
+          className="bg-surface rounded-xl w-full max-w-md overflow-hidden shadow-2xl"
+        >
+            <div className="flex items-center justify-between p-4 border-b border-line-soft">
+              <h3 id="category-modal-title" className="text-base font-bold text-ink">{editingCategory ? 'Editar Categoría' : 'Nueva Categoría'}</h3>
+              <button onClick={() => setShowCategoryModal(false)} aria-label="Cerrar" className="p-1.5 text-ink-muted hover:text-ink-soft rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Nombre de la Categoría</label>
-                <input type="text" value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Ej: Pizzas, Bebidas" className="w-full px-3 py-2.5 border border-slate-200 rounded-lg" autoFocus />
+                <label className="block text-sm font-medium text-ink-soft mb-2">Nombre de la Categoría</label>
+                <input type="text" value={newCategoryName} onChange={(e) => setNewCategoryName(e.target.value)} placeholder="Ej: Pizzas, Bebidas" className="w-full px-3 py-2.5 border border-line rounded-lg" autoFocus />
               </div>
               <button
                 type="button"
@@ -3505,41 +3635,44 @@ export function SettingsPage({
                 className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg border text-sm font-medium transition-all duration-150 ${
                   newCategoryKind === 'drink'
                     ? 'bg-amber-50 border-amber-300 text-amber-700'
-                    : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                    : 'bg-surface border-line text-ink-muted hover:bg-canvas-deep'
                 }`}
               >
                 <span>Es categoría de bebidas</span>
-                <span className={`w-9 h-5 rounded-full relative transition-colors ${newCategoryKind === 'drink' ? 'bg-amber-500' : 'bg-slate-200'}`}>
-                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all ${newCategoryKind === 'drink' ? 'left-[18px]' : 'left-0.5'}`} />
+                <span className={`w-9 h-5 rounded-full relative transition-colors ${newCategoryKind === 'drink' ? 'bg-amber-500' : 'bg-line'}`}>
+                  <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-surface shadow transition-all ${newCategoryKind === 'drink' ? 'left-[18px]' : 'left-0.5'}`} />
                 </span>
               </button>
-              <p className="text-xs text-slate-400 -mt-2">Las bebidas aparecen con checkbox en Cocina (se entregan primero).</p>
+              <p className="text-xs text-ink-muted -mt-2">Las bebidas aparecen con checkbox en Cocina (se entregan primero).</p>
               {categoryError && <p className="text-sm text-rose-600">{categoryError}</p>}
             </div>
-            <div className="flex gap-3 p-4 bg-slate-50">
-              <button onClick={() => setShowCategoryModal(false)} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100">Cancelar</button>
+            <div className="flex gap-3 p-4 bg-canvas-deep">
+              <button onClick={() => setShowCategoryModal(false)} className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep">Cancelar</button>
               <button onClick={handleSaveCategory} disabled={submittingCategory} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50">{submittingCategory ? 'Guardando...' : 'Guardar'}</button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {showItemModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-2xl overflow-y-auto max-h-[90vh] shadow-2xl">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100 sticky top-0 bg-white">
-              <h3 className="text-base font-bold text-slate-800">{editingItem ? 'Editar producto' : 'Nuevo producto'}</h3>
-              <button onClick={() => setShowItemModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"><X className="w-5 h-5" /></button>
+        <Dialog
+          open
+          onClose={() => setShowItemModal(false)}
+          labelledBy="item-modal-title"
+          className="bg-surface rounded-xl w-full max-w-2xl overflow-y-auto max-h-[90vh] shadow-2xl"
+        >
+            <div className="flex items-center justify-between p-4 border-b border-line-soft sticky top-0 bg-surface">
+              <h3 id="item-modal-title" className="text-base font-bold text-ink">{editingItem ? 'Editar producto' : 'Nuevo producto'}</h3>
+              <button onClick={() => setShowItemModal(false)} aria-label="Cerrar" className="p-1.5 text-ink-muted hover:text-ink-soft rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Nombre del producto</label>
-                <input type="text" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Ej: Pizza Muzzarella" className="w-full px-3 py-2.5 border border-slate-200 rounded-lg" autoFocus />
+                <label className="block text-sm font-medium text-ink-soft mb-2">Nombre del producto</label>
+                <input type="text" value={newItemName} onChange={(e) => setNewItemName(e.target.value)} placeholder="Ej: Pizza Muzzarella" className="w-full px-3 py-2.5 border border-line rounded-lg" autoFocus />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Precio</label>
+                <label className="block text-sm font-medium text-ink-soft mb-2">Precio</label>
                 <div className="relative">
-                  <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+                  <DollarSign className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted" />
                   <input
                     type="number"
                     inputMode="decimal"
@@ -3551,20 +3684,20 @@ export function SettingsPage({
                       if (itemError) setItemError('');
                     }}
                     placeholder="0"
-                    className="w-full pl-9 pr-3 py-2.5 border border-slate-200 rounded-lg"
+                    className="w-full pl-9 pr-3 py-2.5 border border-line rounded-lg"
                   />
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Categoría</label>
-                <select value={newItemCategory} onChange={(e) => setNewItemCategory(e.target.value)} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg">
+                <label className="block text-sm font-medium text-ink-soft mb-2">Categoría</label>
+                <select value={newItemCategory} onChange={(e) => setNewItemCategory(e.target.value)} className="w-full px-3 py-2.5 border border-line rounded-lg">
                   {categories.map((cat) => (<option key={cat.id} value={cat.id}>{cat.name}</option>))}
                 </select>
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label htmlFor="item-stock" className="block text-sm font-medium text-slate-600 mb-2">
+                  <label htmlFor="item-stock" className="block text-sm font-medium text-ink-soft mb-2">
                     Stock (opcional)
                   </label>
                   <input
@@ -3576,18 +3709,18 @@ export function SettingsPage({
                     value={newItemStock}
                     onChange={(e) => setNewItemStock(e.target.value)}
                     placeholder="Sin límite"
-                    className="w-full px-3 py-2.5 border border-slate-200 rounded-lg"
+                    className="w-full px-3 py-2.5 border border-line rounded-lg"
                   />
-                  <p className="mt-1 text-xs text-slate-400">
+                  <p className="mt-1 text-xs text-ink-muted">
                     Vacío = sin límite. Se descuenta con cada pedido.
                   </p>
                 </div>
 
-                <div className="rounded-lg border border-slate-200 p-3">
+                <div className="rounded-lg border border-line p-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-sm font-medium text-slate-700">Disponibilidad horaria</p>
-                      <p className="text-xs text-slate-400">Días y horario para venderlo.</p>
+                      <p className="text-sm font-medium text-ink-soft">Disponibilidad horaria</p>
+                      <p className="text-xs text-ink-muted">Días y horario para venderlo.</p>
                     </div>
                     <button
                       type="button"
@@ -3595,11 +3728,11 @@ export function SettingsPage({
                       aria-checked={newItemScheduleEnabled}
                       onClick={() => setNewItemScheduleEnabled((value) => !value)}
                       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                        newItemScheduleEnabled ? 'bg-teal-600' : 'bg-slate-300'
+                        newItemScheduleEnabled ? 'bg-teal-600' : 'bg-line'
                       }`}
                     >
                       <span
-                        className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
+                        className={`inline-block h-5 w-5 rounded-full bg-surface shadow transition-transform ${
                           newItemScheduleEnabled ? 'translate-x-5' : 'translate-x-0.5'
                         }`}
                       />
@@ -3625,8 +3758,8 @@ export function SettingsPage({
                               }
                               className={`rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
                                 active
-                                  ? 'border-slate-900 bg-slate-900 text-white'
-                                  : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50'
+                                  ? 'settings-tab-active'
+                                  : 'border-line bg-surface text-ink-muted hover:bg-canvas-deep'
                               }`}
                             >
                               {day.label}
@@ -3636,25 +3769,25 @@ export function SettingsPage({
                       </div>
                       <div className="grid grid-cols-2 gap-2">
                         <label className="block">
-                          <span className="mb-1 block text-[11px] font-semibold text-slate-500">Desde</span>
+                          <span className="mb-1 block text-[11px] font-semibold text-ink-muted">Desde</span>
                           <input
                             type="time"
                             value={newItemScheduleFrom}
                             onChange={(e) => setNewItemScheduleFrom(e.target.value)}
-                            className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm"
+                            className="w-full px-2.5 py-1.5 border border-line rounded-lg text-sm"
                           />
                         </label>
                         <label className="block">
-                          <span className="mb-1 block text-[11px] font-semibold text-slate-500">Hasta</span>
+                          <span className="mb-1 block text-[11px] font-semibold text-ink-muted">Hasta</span>
                           <input
                             type="time"
                             value={newItemScheduleTo}
                             onChange={(e) => setNewItemScheduleTo(e.target.value)}
-                            className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm"
+                            className="w-full px-2.5 py-1.5 border border-line rounded-lg text-sm"
                           />
                         </label>
                       </div>
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-[11px] text-ink-muted">
                         Sin días marcados = todos los días. Sin horas = todo el día.
                       </p>
                     </div>
@@ -3662,16 +3795,16 @@ export function SettingsPage({
                 </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Descripción</label>
-                <textarea value={newItemDescription} onChange={(e) => setNewItemDescription(e.target.value)} placeholder="Ej: Salsa de tomate, muzzarella y albahaca fresca" rows={3} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg resize-none" />
+                <label className="block text-sm font-medium text-ink-soft mb-2">Descripción</label>
+                <textarea value={newItemDescription} onChange={(e) => setNewItemDescription(e.target.value)} placeholder="Ej: Salsa de tomate, muzzarella y albahaca fresca" rows={3} className="w-full px-3 py-2.5 border border-line rounded-lg resize-none" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Ingredientes</label>
-                <textarea value={newItemIngredients} onChange={(e) => setNewItemIngredients(e.target.value)} placeholder="Ej: Tomate, muzzarella, albahaca. Contiene gluten y lactosa." rows={2} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg resize-none" />
-                <p className="text-xs text-slate-400 mt-1">Se muestra en el detalle del producto para clientes con alergias o restricciones.</p>
+                <label className="block text-sm font-medium text-ink-soft mb-2">Ingredientes</label>
+                <textarea value={newItemIngredients} onChange={(e) => setNewItemIngredients(e.target.value)} placeholder="Ej: Tomate, muzzarella, albahaca. Contiene gluten y lactosa." rows={2} className="w-full px-3 py-2.5 border border-line rounded-lg resize-none" />
+                <p className="text-xs text-ink-muted mt-1">Se muestra en el detalle del producto para clientes con alergias o restricciones.</p>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Etiquetas</label>
+                <label className="block text-sm font-medium text-ink-soft mb-2">Etiquetas</label>
                 <div className="flex flex-wrap gap-2">
                   {PREDEFINED_TAGS.map((tag) => (
                     <button
@@ -3682,7 +3815,7 @@ export function SettingsPage({
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-150 ${
                         newItemTags.includes(tag.key)
                           ? 'bg-amber-500 border-amber-500 text-white'
-                          : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                          : 'bg-surface border-line text-ink-muted hover:bg-canvas-deep'
                       }`}
                     >
                       {tag.icon} {tag.label}
@@ -3697,22 +3830,22 @@ export function SettingsPage({
                       className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-all duration-150 ${
                         newItemTags.includes(tag.id)
                           ? 'bg-amber-500 border-amber-500 text-white'
-                          : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                          : 'bg-surface border-line text-ink-muted hover:bg-canvas-deep'
                       }`}
                     >
                       {tag.icon ?? '🏷️'} {tag.label}
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-slate-400 mt-2">Podés crear más etiquetas en la pestaña «Etiquetas».</p>
+                <p className="text-xs text-ink-muted mt-2">Podés crear más etiquetas en la pestaña «Etiquetas».</p>
               </div>
               {menuStyle === 'photos' && (
                 <div>
-                  <label className="block text-sm font-medium text-slate-600 mb-2">Foto del producto</label>
+                  <label className="block text-sm font-medium text-ink-soft mb-2">Foto del producto</label>
                   {newItemImageUrl ? (
                     <div className="flex items-center gap-3">
                       {/* eslint-disable-next-line @next/next/no-img-element -- vista previa local (object URL/data URL); next/image no aplica. */}
-                      <img src={newItemImageUrl} alt="Vista previa de la foto del producto" className="w-20 h-20 object-cover rounded-lg border border-slate-200" />
+                      <img src={newItemImageUrl} alt="Vista previa de la foto del producto" className="w-20 h-20 object-cover rounded-lg border border-line" />
                       <button
                         type="button"
                         onClick={() => setNewItemImageUrl('')}
@@ -3722,10 +3855,10 @@ export function SettingsPage({
                       </button>
                     </div>
                   ) : (
-                    <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-slate-200 rounded-lg py-6 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
-                      <ImagePlus className="w-6 h-6 text-slate-400" />
-                      <span className="text-sm font-medium text-slate-600">Subir una imagen</span>
-                      <span className="text-xs text-slate-400">JPG o PNG · se optimiza automáticamente</span>
+                    <label className="flex flex-col items-center justify-center gap-1 border-2 border-dashed border-line rounded-lg py-6 cursor-pointer hover:border-teal-400 hover:bg-teal-50/40 transition-colors">
+                      <ImagePlus className="w-6 h-6 text-ink-muted" />
+                      <span className="text-sm font-medium text-ink-soft">Subir una imagen</span>
+                      <span className="text-xs text-ink-muted">JPG o PNG · se optimiza automáticamente</span>
                       <input
                         type="file"
                         accept="image/*"
@@ -3738,7 +3871,7 @@ export function SettingsPage({
                       />
                     </label>
                   )}
-                  <p className="text-xs text-slate-400 mt-2">
+                  <p className="text-xs text-ink-muted mt-2">
                     Para que se vea mejor: foto horizontal de 1200×800 px (3:2) o 1280×720 px (16:9), con el producto centrado. Las fotos verticales o cuadradas se recortan.
                   </p>
                   {imageError && <p className="text-sm text-rose-600 mt-2">{imageError}</p>}
@@ -3751,18 +3884,18 @@ export function SettingsPage({
                 className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-lg border text-sm font-semibold transition-all duration-150 ${
                   newItemFeatured
                     ? 'bg-amber-50 border-amber-300 text-amber-700'
-                    : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'
+                    : 'bg-surface border-line text-ink-muted hover:bg-canvas-deep'
                 }`}
               >
                 <Star className={`w-4 h-4 ${newItemFeatured ? 'fill-amber-400 text-amber-400' : ''}`} />
                 {newItemFeatured ? 'Destacado del chef' : 'Marcar como recomendado'}
               </button>
 
-              <div className="rounded-lg border border-slate-200 p-3">
+              <div className="rounded-lg border border-line p-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-sm font-medium text-slate-700">Extras</p>
-                    <p className="text-xs text-slate-400">
+                    <p className="text-sm font-medium text-ink-soft">Extras</p>
+                    <p className="text-xs text-ink-muted">
                       Opcionales: el cliente puede elegir uno, varios o ninguno.
                     </p>
                   </div>
@@ -3777,30 +3910,30 @@ export function SettingsPage({
                 </div>
 
                 {newItemOptionGroups.length === 0 ? (
-                  <p className="mt-2 text-xs text-slate-400">Sin extras.</p>
+                  <p className="mt-2 text-xs text-ink-muted">Sin extras.</p>
                 ) : (
                   <div className="mt-3 space-y-3">
                     {newItemOptionGroups.map((group) => (
-                      <div key={group.id} className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+                      <div key={group.id} className="rounded-lg border border-line bg-canvas-deep/70 p-3">
                         <div className="flex items-center gap-2">
                           <input
                             value={group.name}
                             onChange={(e) => updateOptionGroup(group.id, { name: e.target.value })}
                             placeholder="Ej. Tamaño"
-                            className="flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                            className="flex-1 px-2.5 py-1.5 border border-line rounded-lg text-sm bg-surface"
                           />
                           <button
                             type="button"
                             onClick={() => removeOptionGroup(group.id)}
                             aria-label="Eliminar grupo"
-                            className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg"
+                            className="p-1.5 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
 
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-                          <span className="text-slate-500">Máximo por pedido:</span>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
+                          <span className="text-ink-muted">Máximo por pedido:</span>
                           <input
                             type="number"
                             min={1}
@@ -3817,9 +3950,9 @@ export function SettingsPage({
                                 ),
                               })
                             }
-                            className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs"
+                            className="w-14 rounded-lg border border-line bg-surface px-2 py-1 text-xs"
                           />
-                          <span className="text-slate-400">opciones (puede no elegir ninguna)</span>
+                          <span className="text-ink-muted">opciones (puede no elegir ninguna)</span>
                         </div>
 
                         <div className="mt-2 space-y-1.5">
@@ -3831,10 +3964,10 @@ export function SettingsPage({
                                   updateOption(group.id, option.id, { name: e.target.value })
                                 }
                                 placeholder="Ej. Grande"
-                                className="min-w-0 flex-1 px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                                className="min-w-0 flex-1 px-2.5 py-1.5 border border-line rounded-lg text-sm bg-surface"
                               />
                               <div className="relative w-28 shrink-0">
-                                <DollarSign className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" />
+                                <DollarSign className="absolute left-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-ink-muted" />
                                 <input
                                   type="number"
                                   min="0"
@@ -3845,7 +3978,7 @@ export function SettingsPage({
                                       priceDelta: Math.max(0, Number(e.target.value) || 0),
                                     })
                                   }
-                                  className="w-full pl-7 pr-2 py-1.5 border border-slate-200 rounded-lg text-sm bg-white"
+                                  className="w-full pl-7 pr-2 py-1.5 border border-line rounded-lg text-sm bg-surface"
                                 />
                               </div>
                               <button
@@ -3853,7 +3986,7 @@ export function SettingsPage({
                                 onClick={() => removeOption(group.id, option.id)}
                                 disabled={group.options.length <= 1}
                                 aria-label="Eliminar opción"
-                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-30"
+                                className="p-1.5 text-ink-muted hover:text-rose-600 hover:bg-rose-50 rounded-lg disabled:opacity-30"
                               >
                                 <X className="w-4 h-4" />
                               </button>
@@ -3877,78 +4010,80 @@ export function SettingsPage({
 
               {itemError && <p className="text-sm text-rose-600">{itemError}</p>}
             </div>
-            <div className="flex gap-3 p-4 bg-slate-50 sticky bottom-0">
-              <button onClick={() => setShowItemModal(false)} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100">Cancelar</button>
+            <div className="flex gap-3 p-4 bg-canvas-deep sticky bottom-0">
+              <button onClick={() => setShowItemModal(false)} className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep">Cancelar</button>
               <button onClick={handleSaveItem} disabled={submittingItem} className="flex-1 py-2.5 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50">{submittingItem ? 'Guardando...' : 'Guardar'}</button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {showTagModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-800">{editingTag ? 'Editar Etiqueta' : 'Nueva Etiqueta'}</h3>
-              <button onClick={() => setShowTagModal(false)} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg"><X className="w-5 h-5" /></button>
+        <Dialog
+          open
+          onClose={() => setShowTagModal(false)}
+          labelledBy="tag-modal-title"
+          className="bg-surface rounded-xl w-full max-w-md overflow-hidden shadow-2xl"
+        >
+            <div className="flex items-center justify-between p-4 border-b border-line-soft">
+              <h3 id="tag-modal-title" className="text-base font-bold text-ink">{editingTag ? 'Editar Etiqueta' : 'Nueva Etiqueta'}</h3>
+              <button onClick={() => setShowTagModal(false)} aria-label="Cerrar" className="p-1.5 text-ink-muted hover:text-ink-soft rounded-lg"><X className="w-5 h-5" /></button>
             </div>
             <div className="p-4 space-y-4">
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Nombre</label>
-                <input type="text" value={newTagLabel} onChange={(e) => setNewTagLabel(e.target.value)} placeholder="Ej: Sin gluten certificado" maxLength={50} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg" autoFocus />
+                <label className="block text-sm font-medium text-ink-soft mb-2">Nombre</label>
+                <input type="text" value={newTagLabel} onChange={(e) => setNewTagLabel(e.target.value)} placeholder="Ej: Sin gluten certificado" maxLength={50} className="w-full px-3 py-2.5 border border-line rounded-lg" autoFocus />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Ícono (emoji, opcional)</label>
-                <input type="text" value={newTagIcon} onChange={(e) => setNewTagIcon(e.target.value)} placeholder="Ej: 🥜" maxLength={4} className="w-24 px-3 py-2.5 border border-slate-200 rounded-lg text-center text-lg" />
+                <label className="block text-sm font-medium text-ink-soft mb-2">Ícono (emoji, opcional)</label>
+                <input type="text" value={newTagIcon} onChange={(e) => setNewTagIcon(e.target.value)} placeholder="Ej: 🥜" maxLength={4} className="w-24 px-3 py-2.5 border border-line rounded-lg text-center text-lg" />
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-600 mb-2">Color</label>
-                <select value={newTagTone} onChange={(e) => setNewTagTone(e.target.value)} className="w-full px-3 py-2.5 border border-slate-200 rounded-lg">
+                <label className="block text-sm font-medium text-ink-soft mb-2">Color</label>
+                <select value={newTagTone} onChange={(e) => setNewTagTone(e.target.value)} className="w-full px-3 py-2.5 border border-line rounded-lg">
                   {TAG_TONES.map((tone) => (
                     <option key={tone.value} value={tone.value}>{tone.label}</option>
                   ))}
                 </select>
               </div>
-              <div className="flex items-center gap-2 text-sm text-slate-500">
+              <div className="flex items-center gap-2 text-sm text-ink-muted">
                 <span>Vista previa:</span>
                 <TagBadge meta={{ key: 'preview', label: newTagLabel.trim() || 'Tu etiqueta', icon: newTagIcon.trim() || '🏷️', tone: TAG_TONES.find(t => t.value === newTagTone)?.value ?? 'stone' }} />
               </div>
               {tagError && <p className="text-sm text-rose-600">{tagError}</p>}
             </div>
-            <div className="flex gap-3 p-4 bg-slate-50">
-              <button onClick={() => setShowTagModal(false)} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100">Cancelar</button>
+            <div className="flex gap-3 p-4 bg-canvas-deep">
+              <button onClick={() => setShowTagModal(false)} className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep">Cancelar</button>
               <button onClick={handleSaveTag} disabled={submittingTag} className="flex-1 py-2.5 bg-amber-500 text-white rounded-lg font-medium hover:bg-amber-600 disabled:opacity-50">{submittingTag ? 'Guardando...' : 'Guardar'}</button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {deletingItem && (
-        <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="delete-item-title"
+        <Dialog
+          open
+          onClose={() => !deletingItemBusy && setDeletingItem(null)}
+          labelledBy="delete-item-title"
+          dismissible={!deletingItemBusy}
+          className="bg-surface rounded-xl w-full max-w-sm overflow-hidden shadow-2xl"
         >
-          <div className="bg-white rounded-xl w-full max-w-sm overflow-hidden shadow-2xl">
             <div className="flex items-start gap-3 p-4">
               <div className="w-9 h-9 rounded-full bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
                 <Trash2 className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <h3 id="delete-item-title" className="text-base font-bold text-slate-800">Eliminar producto</h3>
-                <p className="text-sm text-slate-500 mt-1">
+                <h3 id="delete-item-title" className="text-base font-bold text-ink">Eliminar producto</h3>
+                <p className="text-sm text-ink-muted mt-1">
                   ¿Eliminar «{deletingItem.name}» del menú? Esta acción no se puede deshacer.
                 </p>
               </div>
             </div>
             {deleteItemError && <p className="px-4 pb-3 text-sm text-rose-600">{deleteItemError}</p>}
-            <div className="flex gap-3 p-4 bg-slate-50">
+            <div className="flex gap-3 p-4 bg-canvas-deep">
               <button
                 type="button"
                 onClick={() => setDeletingItem(null)}
                 disabled={deletingItemBusy}
-                className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100 disabled:opacity-50"
+                className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep disabled:opacity-50"
                 autoFocus
               >
                 Cancelar
@@ -3963,8 +4098,7 @@ export function SettingsPage({
                 {deletingItemBusy ? 'Eliminando…' : 'Eliminar'}
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
 
       {confirmCopy && (
@@ -3981,35 +4115,29 @@ export function SettingsPage({
       )}
 
       {revealedStaffPassword && (
-        <div
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
-          role="presentation"
-          onClick={() => setRevealedStaffPassword(null)}
+        <Dialog
+          open
+          onClose={() => setRevealedStaffPassword(null)}
+          labelledBy="staff-password-title"
+          className="w-full max-w-md overflow-hidden rounded-2xl bg-surface shadow-2xl"
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="staff-password-title"
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-5">
+            <div className="flex items-start justify-between gap-3 border-b border-line-soft p-5">
               <div className="flex min-w-0 items-start gap-3">
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
                   <KeyRound className="h-5 w-5" aria-hidden="true" />
                 </span>
                 <div className="min-w-0">
-                  <h2 id="staff-password-title" className="text-lg font-bold text-slate-800">
+                  <h2 id="staff-password-title" className="text-lg font-bold text-ink">
                     Contraseña nueva de {revealedStaffPassword.name}
                   </h2>
-                  <p className="mt-1 truncate text-xs text-slate-500">{revealedStaffPassword.email}</p>
+                  <p className="mt-1 truncate text-xs text-ink-muted">{revealedStaffPassword.email}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setRevealedStaffPassword(null)}
                 aria-label="Cerrar"
-                className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                className="shrink-0 rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-canvas-deep hover:text-ink-soft"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -4020,11 +4148,11 @@ export function SettingsPage({
                 <p className="text-[11px] font-bold uppercase tracking-widest text-amber-700">
                   Copiala ahora y compartila
                 </p>
-                <p className="mt-2 select-all break-all font-mono text-2xl font-bold tracking-wider text-slate-900">
+                <p className="mt-2 select-all break-all font-mono text-2xl font-bold tracking-wider text-ink">
                   {revealedStaffPassword.password}
                 </p>
               </div>
-              <p className="mt-3 text-xs text-slate-500">
+              <p className="mt-3 text-xs text-ink-muted">
                 Por seguridad no se vuelve a mostrar. Se cerraron sus sesiones abiertas.
               </p>
             </div>
@@ -4033,7 +4161,7 @@ export function SettingsPage({
               <button
                 type="button"
                 onClick={() => void handleCopyRevealedPassword()}
-                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-50"
+                className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep"
               >
                 {copiedRevealedPassword ? (
                   <Check className="h-4 w-4 text-teal-600" />
@@ -4050,8 +4178,7 @@ export function SettingsPage({
                 Listo
               </button>
             </div>
-          </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

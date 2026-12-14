@@ -1,5 +1,4 @@
 import { getSql } from '@/lib/db';
-import { orderStore } from '@/lib/store';
 import { isPaymentMethod } from '@/lib/payments';
 import type { PaymentMethod } from '@/types/order';
 
@@ -8,6 +7,7 @@ export interface StatsSummary {
   canceled: number;
   revenue: number;
   collected: number;
+  refunds: number;
   pending: number;
   averageTicket: number;
   discounts: number;
@@ -109,14 +109,9 @@ const numeric = (value: unknown): number => {
  * user_id + rango de created_at usando el índice (user_id, created_at DESC).
  */
 class StatsStore {
-  private async ready() {
-    await orderStore.ensureSchema();
-  }
-
   /* Resumen del período: ventas (no canceladas), cobrado, pedidos y ticket promedio. */
   async getSummary(userId: string, from: string, to: string): Promise<StatsSummary> {
     const sql = getSql();
-    await this.ready();
 
     /* Ventas por fecha de creación; cobros por fecha de pago. Un pedido
        abierto antes de medianoche y cobrado después cae en el día correcto. */
@@ -134,6 +129,9 @@ class StatsStore {
         (SELECT COALESCE(sum(total_charged), 0) FROM order_payments
           WHERE user_id = ${userId}
             AND created_at >= ${from} AND created_at < ${to}) AS collected,
+        (SELECT COALESCE(sum(total_charged), 0) FROM order_payments
+          WHERE user_id = ${userId}
+            AND refunded_at >= ${from} AND refunded_at < ${to}) AS refunds,
         (SELECT COALESCE(sum(GREATEST(0, total - paid_amount)), 0) FROM orders
           WHERE user_id = ${userId} AND status != 'canceled'
             AND paid_at IS NULL
@@ -154,7 +152,8 @@ class StatsStore {
       orders: numeric(row.orders),
       canceled: numeric(row.canceled),
       revenue: numeric(row.revenue),
-      collected: numeric(row.collected),
+      collected: numeric(row.collected) - numeric(row.refunds),
+      refunds: numeric(row.refunds),
       pending: numeric(row.pending),
       averageTicket: numeric(row.average_ticket),
       discounts: numeric(row.discounts),
@@ -165,7 +164,6 @@ class StatsStore {
   /* Unidades e ingresos por producto (agregando el jsonb de items). */
   async getProductSales(userId: string, from: string, to: string): Promise<ProductSaleRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT
@@ -202,7 +200,6 @@ class StatsStore {
     tz: string,
   ): Promise<DaySaleRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       WITH days AS (
@@ -223,12 +220,21 @@ class StatsStore {
         GROUP BY 1
       ),
       collected AS (
-        SELECT (created_at AT TIME ZONE ${tz})::date AS day,
-               COALESCE(sum(total_charged), 0) AS collected
-        FROM order_payments
-        WHERE user_id = ${userId}
-          AND created_at >= ${from} AND created_at < ${to}
-        GROUP BY 1
+        SELECT day, COALESCE(sum(amount), 0) AS collected
+        FROM (
+          SELECT (created_at AT TIME ZONE ${tz})::date AS day,
+                 total_charged AS amount
+          FROM order_payments
+          WHERE user_id = ${userId}
+            AND created_at >= ${from} AND created_at < ${to}
+          UNION ALL
+          SELECT (refunded_at AT TIME ZONE ${tz})::date AS day,
+                 -total_charged AS amount
+          FROM order_payments
+          WHERE user_id = ${userId}
+            AND refunded_at >= ${from} AND refunded_at < ${to}
+        ) movements
+        GROUP BY day
       )
       SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
              COALESCE(s.orders, 0)::int AS orders,
@@ -261,7 +267,6 @@ class StatsStore {
     tz: string,
   ): Promise<HourSaleRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT
@@ -291,7 +296,6 @@ class StatsStore {
     column: 'zone' | 'source',
   ): Promise<GroupSaleRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows =
       column === 'zone'
@@ -340,16 +344,23 @@ class StatsStore {
     to: string,
   ): Promise<PaymentMethodRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT method,
-             count(*)::int AS orders,
-             COALESCE(sum(total_charged), 0) AS total
-      FROM order_payments
-      WHERE user_id = ${userId}
-        AND created_at >= ${from} AND created_at < ${to}
-      GROUP BY 1
+             count(*) FILTER (WHERE kind = 'payment')::int AS orders,
+             COALESCE(sum(amount), 0) AS total
+      FROM (
+        SELECT method, total_charged AS amount, 'payment' AS kind
+        FROM order_payments
+        WHERE user_id = ${userId}
+          AND created_at >= ${from} AND created_at < ${to}
+        UNION ALL
+        SELECT method, -total_charged AS amount, 'refund' AS kind
+        FROM order_payments
+        WHERE user_id = ${userId}
+          AND refunded_at >= ${from} AND refunded_at < ${to}
+      ) movements
+      GROUP BY method
       ORDER BY total DESC
     `;
 
@@ -370,7 +381,6 @@ class StatsStore {
     to: string,
   ): Promise<CancellationReasonRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT COALESCE(NULLIF(btrim(cancel_reason), ''), 'Sin motivo') AS reason,
@@ -397,7 +407,6 @@ class StatsStore {
   /* Uso y facturación por mesa, con la permanencia promedio (creación→cobro). */
   async getTableStats(userId: string, from: string, to: string): Promise<TableSaleRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT
@@ -437,7 +446,6 @@ class StatsStore {
    */
   async getStageTimings(userId: string, from: string, to: string): Promise<StageTimings> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT
@@ -503,7 +511,6 @@ class StatsStore {
     minOrders = 2,
   ): Promise<ProductPrepRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       SELECT
@@ -549,7 +556,6 @@ class StatsStore {
     to: string,
   ): Promise<WorkerActivityRow[]> {
     const sql = getSql();
-    await this.ready();
 
     const rows = await sql`
       WITH events AS (

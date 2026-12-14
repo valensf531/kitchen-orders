@@ -96,6 +96,26 @@ test('QR → cocina → caja → mesa libre → estadísticas', async ({ request
     });
     expect(finished.ok()).toBeTruthy();
     expect((await finished.json()).order.finishedAt).toBeTruthy();
+
+    /* La cocina no puede cancelar pedidos, ítems ni borrar: solo avanzar. */
+    const forbiddenCancel = await kitchen.patch(`/api/orders/${order.id}`, {
+      data: { status: 'canceled', reason: 'intento de cocina' },
+    });
+    expect(forbiddenCancel.status()).toBe(403);
+
+    const forbiddenItemCancel = await kitchen.patch(`/api/orders/${order.id}`, {
+      data: { cancelItem: { index: 0, reason: 'intento de cocina' } },
+    });
+    expect(forbiddenItemCancel.status()).toBe(403);
+
+    const forbiddenDelete = await kitchen.delete(`/api/orders/${order.id}`);
+    expect(forbiddenDelete.status()).toBe(403);
+
+    /* Tampoco puede retroceder un pedido terminado. */
+    const forbiddenBackwards = await kitchen.patch(`/api/orders/${order.id}`, {
+      data: { status: 'processing' },
+    });
+    expect(forbiddenBackwards.status()).toBe(403);
   } finally {
     await kitchen.dispose();
   }
@@ -148,6 +168,56 @@ test('QR → cocina → caja → mesa libre → estadísticas', async ({ request
   );
   expect(ownerWorker?.paidOrders).toBeGreaterThanOrEqual(1);
   expect(ownerWorker?.collected).toBeGreaterThanOrEqual(seed.menuItemPrice * 2);
+});
+
+test('anular un cobro reabre la cuenta y deja auditoría', async ({ request }) => {
+  await signIn(request, seed.ownerEmail, seed.ownerPassword);
+
+  const created = await request.post('/api/public/menu', {
+    data: orderPayload(`e2e-refund-${Date.now()}`),
+  });
+  expect(created.status()).toBe(201);
+  const { order } = await created.json();
+
+  const paid = await request.post('/api/payments', {
+    data: {
+      target: { kind: 'order', orderId: order.id },
+      paymentMethod: 'cash',
+    },
+  });
+  expect(paid.status()).toBe(200);
+  const { payment } = await paid.json();
+  expect(payment.totalCharged).toBe(seed.menuItemPrice * 2);
+
+  const refunded = await request.post(`/api/payments/${payment.id}/refund`, {
+    data: { reason: 'Cobro duplicado' },
+  });
+  expect(refunded.status()).toBe(200);
+  const refundedBody = await refunded.json();
+  expect(refundedBody.payment.refundReason).toBe('Cobro duplicado');
+  expect(refundedBody.payment.refundedByName).toBe('E2E Dueño');
+
+  const fetched = await (await request.get(`/api/orders/${order.id}`)).json();
+  expect(fetched.order.paidAt).toBeFalsy();
+  expect(fetched.order.paidAmount ?? 0).toBe(0);
+  expect(fetched.order.items.every((item: { paid?: boolean }) => !item.paid)).toBeTruthy();
+
+  const tables = await (await request.get('/api/tables')).json();
+  expect(
+    tables.tables.find((table: { id: string }) => table.id === seed.tableId)?.status,
+  ).toBe('occupied');
+
+  const twice = await request.post(`/api/payments/${payment.id}/refund`, {
+    data: { reason: 'Otra vez' },
+  });
+  expect(twice.status()).toBe(409);
+
+  const cash = await (await request.get('/api/cash-sessions')).json();
+  expect(cash.summary.refundTotal).toBeGreaterThanOrEqual(seed.menuItemPrice * 2);
+  expect(cash.summary.netTotal).toBeCloseTo(
+    cash.summary.total - cash.summary.refundTotal,
+    2,
+  );
 });
 
 test('cancelar deja motivo y actor (soft-delete)', async ({ request }) => {

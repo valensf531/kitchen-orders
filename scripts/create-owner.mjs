@@ -8,6 +8,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { sslFor } from './db-ssl.mjs';
 import { hashPassword } from 'better-auth/crypto';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,13 +54,6 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-function sslFor(url) {
-  if (/[?&]sslmode=(disable|allow|prefer)\b/i.test(url)) return undefined;
-  if (/[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(url) || url.includes('neon.tech')) {
-    return { rejectUnauthorized: false };
-  }
-  return undefined;
-}
 
 const connectionString = process.env.DATABASE_URL;
 const client = new pg.Client({ connectionString, ssl: sslFor(connectionString) });

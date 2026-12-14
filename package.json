@@ -14,19 +14,21 @@
     "create-owner": "node scripts/create-owner.mjs",
     "db:backup": "node scripts/backup.mjs",
     "db:restore": "node scripts/restore.mjs",
+    "db:verify": "node scripts/verify-backup.mjs",
+    "healthcheck": "node scripts/healthcheck.mjs",
     "seed:e2e": "node scripts/seed-e2e.mjs",
     "e2e": "playwright test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1175.0",
+    "@e965/xlsx": "^0.20.3",
     "better-auth": "^1.7.6",
     "lucide-react": "^0.563.0",
     "next": "16.1.6",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "react": "19.2.3",
-    "react-dom": "19.2.3",
-    "xlsx": "^0.18.5"
+    "react-dom": "19.2.3"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.15",

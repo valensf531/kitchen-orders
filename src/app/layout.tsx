@@ -18,8 +18,8 @@ export const metadata: Metadata = {
     "Pedidos, cocina, salón y caja conectados en un solo lugar.",
   applicationName: "Pedidos",
   icons: {
-    icon: "/api/public/branding/icon",
-    apple: "/api/public/branding/icon",
+    icon: "/api/public/branding/icon?v=2",
+    apple: "/api/public/branding/icon?v=2",
   },
   openGraph: {
     title: "Pedidos y gestión del restaurante",
@@ -45,7 +45,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className={geist.variable}>
+    <html lang="es" className={geist.variable} suppressHydrationWarning>
       <body className="antialiased">
         <PwaRegister />
         {children}

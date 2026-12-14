@@ -16,7 +16,7 @@ export default defineConfig({
   webServer: process.env.E2E_SKIP_SERVER === '1'
     ? undefined
     : {
-        command: 'npm run start',
+        command: 'node scripts/e2e-server.mjs',
         url: `${baseURL}/api/health`,
         reuseExistingServer: !process.env.CI,
         timeout: 120_000,

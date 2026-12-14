@@ -1,5 +1,4 @@
 import { getSql } from '@/lib/db';
-import { paymentStore } from '@/lib/payment-store';
 
 export type CashSessionStatus = 'open' | 'closed';
 
@@ -23,7 +22,10 @@ export interface CashSession {
 export interface CashSessionSummary {
   orders: number;
   total: number;
+  refundTotal: number;
+  netTotal: number;
   cashTotal: number;
+  refundCashTotal: number;
   cardTotal: number;
   transferTotal: number;
   otherTotal: number;
@@ -71,54 +73,8 @@ function mapRow(row: CashSessionRow): CashSession {
 }
 
 class CashSessionStore {
-  private ready: Promise<void> | null = null;
-
-  private async ensureSchema() {
-    if (process.env.SKIP_AUTO_SCHEMA === '1') return;
-    if (!this.ready) {
-      this.ready = (async () => {
-        const sql = getSql();
-        await sql`
-          CREATE TABLE IF NOT EXISTS cash_sessions (
-            id VARCHAR(50) PRIMARY KEY,
-            user_id VARCHAR(255) NOT NULL,
-            status VARCHAR(20) NOT NULL DEFAULT 'open',
-            opened_by TEXT,
-            opened_by_name TEXT,
-            opened_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
-            opening_amount NUMERIC(10, 2) NOT NULL DEFAULT 0,
-            closed_by TEXT,
-            closed_by_name TEXT,
-            closed_at TIMESTAMP WITH TIME ZONE,
-            closing_amount NUMERIC(10, 2),
-            expected_amount NUMERIC(10, 2),
-            difference NUMERIC(10, 2),
-            notes TEXT,
-            CONSTRAINT cash_sessions_status_check CHECK (status IN ('open', 'closed'))
-          )
-        `;
-        await sql`
-          CREATE INDEX IF NOT EXISTS idx_cash_sessions_user_status
-          ON cash_sessions(user_id, status)
-        `;
-        await sql`
-          CREATE UNIQUE INDEX IF NOT EXISTS idx_cash_sessions_one_open
-          ON cash_sessions(user_id)
-          WHERE status = 'open'
-        `;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_session_id VARCHAR(50)`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`;
-      })().catch((error) => {
-        this.ready = null;
-        throw error;
-      });
-    }
-    await this.ready;
-  }
-
   async getOpen(userId: string): Promise<CashSession | null> {
     const sql = getSql();
-    await this.ensureSchema();
     const rows = await sql`
       SELECT * FROM cash_sessions
       WHERE user_id = ${userId} AND status = 'open'
@@ -161,27 +117,38 @@ class CashSessionStore {
 
   async getSummary(userId: string, sessionId: string): Promise<CashSessionSummary> {
     const sql = getSql();
-    await this.ensureSchema();
-    await paymentStore.ensureSchema();
     const rows = await sql`
+      WITH payments AS (
+        SELECT * FROM order_payments
+        WHERE user_id = ${userId}
+          AND cash_session_id = ${sessionId}
+      ),
+      refunds AS (
+        SELECT * FROM order_payments
+        WHERE user_id = ${userId} AND refund_session_id = ${sessionId}
+      )
       SELECT
-        count(*)::int AS orders,
-        COALESCE(sum(total_charged), 0) AS total,
-        COALESCE(sum(total_charged) FILTER (WHERE method = 'cash'), 0) AS cash_total,
-        COALESCE(sum(total_charged) FILTER (WHERE method = 'card'), 0) AS card_total,
-        COALESCE(sum(total_charged) FILTER (WHERE method = 'transfer'), 0) AS transfer_total,
-        COALESCE(sum(total_charged) FILTER (WHERE method = 'other'), 0) AS other_total,
-        COALESCE(sum(discount_amount), 0) AS discount_total,
-        COALESCE(sum(tip_amount), 0) AS tip_total
-      FROM order_payments
-      WHERE user_id = ${userId}
-        AND cash_session_id = ${sessionId}
+        (SELECT count(*)::int FROM payments) AS orders,
+        (SELECT COALESCE(sum(total_charged), 0) FROM payments) AS total,
+        (SELECT COALESCE(sum(total_charged), 0) FROM refunds) AS refund_total,
+        (SELECT COALESCE(sum(total_charged) FILTER (WHERE method = 'cash'), 0) FROM payments) AS cash_total,
+        (SELECT COALESCE(sum(total_charged) FILTER (WHERE method = 'cash'), 0) FROM refunds) AS refund_cash_total,
+        (SELECT COALESCE(sum(total_charged) FILTER (WHERE method = 'card'), 0) FROM payments) AS card_total,
+        (SELECT COALESCE(sum(total_charged) FILTER (WHERE method = 'transfer'), 0) FROM payments) AS transfer_total,
+        (SELECT COALESCE(sum(total_charged) FILTER (WHERE method = 'other'), 0) FROM payments) AS other_total,
+        (SELECT COALESCE(sum(discount_amount), 0) FROM payments) AS discount_total,
+        (SELECT COALESCE(sum(tip_amount), 0) FROM payments) AS tip_total
     `;
     const row = (rows[0] ?? {}) as Record<string, string | number>;
+    const total = amount(row.total as string | number);
+    const refundTotal = amount(row.refund_total as string | number);
     return {
       orders: Number(row.orders) || 0,
-      total: amount(row.total as string | number),
+      total,
+      refundTotal,
+      netTotal: Math.round((total - refundTotal) * 100) / 100,
       cashTotal: amount(row.cash_total as string | number),
+      refundCashTotal: amount(row.refund_cash_total as string | number),
       cardTotal: amount(row.card_total as string | number),
       transferTotal: amount(row.transfer_total as string | number),
       otherTotal: amount(row.other_total as string | number),
@@ -201,7 +168,9 @@ class CashSessionStore {
 
     const sql = getSql();
     const summary = await this.getSummary(userId, current.id);
-    const expected = Math.round((current.openingAmount + summary.cashTotal) * 100) / 100;
+    const expected = Math.round(
+      (current.openingAmount + summary.cashTotal - summary.refundCashTotal) * 100,
+    ) / 100;
     const closing = Math.round(closingAmount * 100) / 100;
     const difference = Math.round((closing - expected) * 100) / 100;
     const now = new Date().toISOString();

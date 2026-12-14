@@ -45,7 +45,59 @@ export function checkRateLimit(key: string, limit: number, windowMs: number): Ra
   };
 }
 
+import { getSql } from '@/lib/db';
+
 /* Devuelve true si el pedido entra dentro del límite (compatibilidad). */
 export function rateLimit(key: string, limit: number, windowMs: number): boolean {
   return checkRateLimit(key, limit, windowMs).allowed;
+}
+
+let dbCallsSinceCleanup = 0;
+
+/*
+ * Rate limit compartido entre réplicas/procesos usando PostgreSQL. Si la
+ * base falla, cae al limitador en memoria para no bloquear la operación.
+ */
+export async function checkRateLimitDb(
+  key: string,
+  limit: number,
+  windowMs: number,
+): Promise<RateLimitResult> {
+  try {
+    const sql = getSql();
+    const rows = await sql<{ count: number; reset_at: Date | string }>`
+      INSERT INTO rate_limits (key, count, reset_at)
+      VALUES (${key}, 1, NOW() + (${windowMs} * INTERVAL '1 millisecond'))
+      ON CONFLICT (key) DO UPDATE SET
+        count = CASE
+          WHEN rate_limits.reset_at <= NOW() THEN 1
+          ELSE rate_limits.count + 1
+        END,
+        reset_at = CASE
+          WHEN rate_limits.reset_at <= NOW()
+            THEN NOW() + (${windowMs} * INTERVAL '1 millisecond')
+          ELSE rate_limits.reset_at
+        END
+      RETURNING count, reset_at
+    `;
+    const row = rows[0];
+    if (!row) throw new Error('rate limit insert returned no rows');
+
+    dbCallsSinceCleanup += 1;
+    if (dbCallsSinceCleanup >= 500) {
+      dbCallsSinceCleanup = 0;
+      void sql`
+        DELETE FROM rate_limits WHERE reset_at < NOW() - INTERVAL '1 hour'
+      `.catch(() => undefined);
+    }
+
+    const resetAt = row.reset_at instanceof Date ? row.reset_at : new Date(row.reset_at);
+    return {
+      allowed: Number(row.count) <= limit,
+      remaining: Math.max(0, limit - Number(row.count)),
+      resetAfterMs: Math.max(0, resetAt.getTime() - Date.now()),
+    };
+  } catch {
+    return checkRateLimit(key, limit, windowMs);
+  }
 }

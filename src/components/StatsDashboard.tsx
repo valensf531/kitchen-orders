@@ -14,8 +14,6 @@ import {
   PackageX,
   Receipt,
   Timer,
-  TrendingDown,
-  TrendingUp,
   Users,
   UtensilsCrossed,
   Wallet,
@@ -33,6 +31,7 @@ import {
 } from '@/lib/stats-format';
 import { PAYMENT_METHOD_LABELS } from '@/lib/payments';
 import { downloadStatsXlsx } from '@/lib/stats-export';
+import { BarChart, Card, EmptyState, KpiCard, StatBox } from '@/components/stats/StatsPrimitives';
 import type { PaymentMethod } from '@/types/order';
 
 /* ---------- Tipos del payload de /api/stats ---------- */
@@ -79,6 +78,7 @@ interface StatsPayload {
     canceled: number;
     revenue: number;
     collected: number;
+    refunds: number;
     pending: number;
     averageTicket: number;
     discounts: number;
@@ -146,7 +146,7 @@ const WORKER_AVATAR_CLASSES: Record<WorkerRole, string> = {
   admin: 'bg-violet-100 text-violet-700',
   staff: 'bg-teal-100 text-teal-700',
   kitchen: 'bg-amber-100 text-amber-700',
-  deleted: 'bg-slate-100 text-slate-500',
+  deleted: 'bg-canvas-deep text-ink-muted',
 };
 
 function workerInitials(name: string): string {
@@ -285,10 +285,10 @@ function WorkerRowLabel({
         {workerInitials(worker.name)}
       </span>
       <span className="min-w-0">
-        <span className="block truncate font-semibold text-slate-800 hover:text-violet-700">
+        <span className="block truncate font-semibold text-ink hover:text-violet-700">
           {worker.name}
         </span>
-        <span className="block text-[11px] text-slate-400">
+        <span className="block text-[11px] text-ink-muted">
           {workerRoleLabel(worker.role)}
         </span>
       </span>
@@ -316,157 +316,6 @@ function downloadCsv(filename: string, rows: (string | number)[][]) {
   link.click();
   /* Algunos navegadores necesitan que la URL siga viva un instante. */
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function Card({
-  title,
-  icon: Icon,
-  children,
-  action,
-}: {
-  title: string;
-  icon?: typeof BarChart3;
-  children: React.ReactNode;
-  action?: React.ReactNode;
-}) {
-  return (
-    <section className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3 mb-4">
-        <div className="flex items-center gap-2 text-slate-800">
-          {Icon && <Icon className="w-4 h-4 text-slate-400" />}
-          <h3 className="text-sm font-bold">{title}</h3>
-        </div>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
-
-function KpiCard({
-  icon: Icon,
-  label,
-  value,
-  delta,
-}: {
-  icon: typeof BarChart3;
-  label: string;
-  value: string;
-  delta?: number | null;
-}) {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
-      <div className="flex items-center gap-2 text-slate-500 mb-3">
-        <Icon className="w-4 h-4" />
-        <span className="text-sm font-medium">{label}</span>
-      </div>
-      <p className="text-2xl sm:text-3xl font-black text-slate-800 break-words tabular-nums" title={value}>
-        {value}
-      </p>
-      {delta !== undefined && delta !== null && Number.isFinite(delta) && (
-        <p
-          className={`text-xs font-semibold mt-1.5 flex items-center gap-1 ${
-            delta >= 0 ? 'text-emerald-600' : 'text-rose-600'
-          }`}
-        >
-          {delta >= 0 ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
-          {delta >= 0 ? '+' : ''}
-          {delta.toFixed(1)}% vs período anterior
-        </p>
-      )}
-    </div>
-  );
-}
-
-/* Tarjeta compacta para el perfil de un trabajador. */
-function StatBox({
-  label,
-  value,
-  hint,
-  icon: Icon,
-  iconClass = 'bg-slate-100 text-slate-500',
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  icon: typeof BarChart3;
-  iconClass?: string;
-}) {
-  return (
-    <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-      <div className="flex items-center gap-2">
-        <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconClass}`}>
-          <Icon className="h-3.5 w-3.5" />
-        </span>
-        <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">{label}</p>
-      </div>
-      <p className="mt-2 text-lg font-bold text-slate-800 break-words tabular-nums">{value}</p>
-      {hint && <p className="mt-0.5 text-[11px] text-slate-400">{hint}</p>}
-    </div>
-  );
-}
-
-/* Gráfico de barras en CSS puro (labels cada N columnas para no saturar).
-   Muestra el valor exacto sobre cada barra etiquetada: nada se simplifica. */
-function BarChart({
-  data,
-  colorClass,
-  every = 1,
-  formatValue = (value: number) => baseFormatCurrency(value),
-  footer,
-}: {
-  data: { label: string; value: number; hint?: string }[];
-  colorClass: string;
-  every?: number;
-  formatValue?: (value: number) => string;
-  footer?: string;
-}) {
-  if (data.length === 0) {
-    return <p className="text-sm text-slate-400 py-8 text-center">Sin datos en este período</p>;
-  }
-  const max = Math.max(...data.map((entry) => entry.value), 1);
-  return (
-    <div>
-      <div className="flex items-stretch gap-1" role="img" aria-label="Gráfico de barras">
-        {data.map((entry, index) => {
-          const labeled = index % every === 0 || index === data.length - 1;
-          return (
-            <div
-              key={`${entry.label}-${index}`}
-              className="flex-1 min-w-0 flex flex-col items-center gap-1"
-              title={`${entry.hint ?? entry.label}: ${formatValue(entry.value)}`}
-            >
-              <div className="w-full h-36 flex flex-col justify-end">
-                {labeled && entry.value > 0 && (
-                  <span className="text-[9px] font-semibold text-slate-500 text-center leading-tight mb-0.5 tabular-nums">
-                    {formatValue(entry.value)}
-                  </span>
-                )}
-                <div
-                  className={`w-full rounded-t ${colorClass}`}
-                  style={{ height: `${Math.max(2, (entry.value / max) * 100)}%` }}
-                />
-              </div>
-              <span className="text-[10px] text-slate-400 truncate max-w-full text-center">
-                {labeled ? entry.label : ''}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {footer && <p className="text-xs text-slate-500 mt-2 text-center tabular-nums">{footer}</p>}
-    </div>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-8 sm:p-12 text-center">
-      <BarChart3 className="w-12 h-12 text-slate-200 mx-auto mb-3" />
-      <p className="text-slate-500 font-medium">Todavía no hay datos en este período</p>
-      <p className="text-sm text-slate-400 mt-1">Las estadísticas aparecen a medida que entran pedidos.</p>
-    </div>
-  );
 }
 
 /* ---------- Componente principal ---------- */
@@ -677,8 +526,8 @@ export function StatsDashboard() {
             <BarChart3 className="text-white" />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-800 truncate">Estadísticas</h1>
-            <p className="text-sm text-slate-500">El negocio en números: ventas, productos y tiempos</p>
+            <h1 className="text-xl sm:text-2xl font-bold text-ink truncate">Estadísticas</h1>
+            <p className="text-sm text-ink-muted">El negocio en números: ventas, productos y tiempos</p>
           </div>
           <button
             type="button"
@@ -692,7 +541,7 @@ export function StatsDashboard() {
         </div>
 
         {/* Selector de período */}
-        <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 mb-4 flex flex-wrap items-center gap-2">
+        <div className="bg-surface rounded-xl border border-line p-3 sm:p-4 mb-4 flex flex-wrap items-center gap-2">
           {PRESETS.map((preset) => (
             <button
               key={preset.id}
@@ -701,7 +550,7 @@ export function StatsDashboard() {
               className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-colors ${
                 presetId === preset.id
                   ? 'bg-violet-600 text-white shadow-lg shadow-violet-600/20'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  : 'bg-canvas-deep text-ink-soft hover:bg-line'
               }`}
             >
               {preset.label}
@@ -709,21 +558,21 @@ export function StatsDashboard() {
           ))}
           {presetId === 'custom' && (
             <div className="flex items-center gap-2 ml-auto">
-              <CalendarDays className="w-4 h-4 text-slate-400" />
+              <CalendarDays className="w-4 h-4 text-ink-muted" />
               <input
                 type="date"
                 value={customFrom}
                 onChange={(event) => setCustomFrom(event.target.value)}
                 aria-label="Fecha desde"
-                className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm text-slate-700"
+                className="px-2.5 py-1.5 border border-line rounded-lg text-sm text-ink-soft"
               />
-              <span className="text-slate-400 text-sm">→</span>
+              <span className="text-ink-muted text-sm">→</span>
               <input
                 type="date"
                 value={customTo}
                 onChange={(event) => setCustomTo(event.target.value)}
                 aria-label="Fecha hasta"
-                className="px-2.5 py-1.5 border border-slate-200 rounded-lg text-sm text-slate-700"
+                className="px-2.5 py-1.5 border border-line rounded-lg text-sm text-ink-soft"
               />
             </div>
           )}
@@ -738,8 +587,8 @@ export function StatsDashboard() {
               onClick={() => setTab(entry.id)}
               className={`px-4 py-2 rounded-lg text-sm font-medium whitespace-nowrap transition-colors ${
                 tab === entry.id
-                  ? 'bg-slate-800 text-white shadow-lg'
-                  : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  ? 'bg-action text-white shadow-lg'
+                  : 'bg-surface border border-line text-ink-soft hover:bg-canvas-deep'
               }`}
             >
               {entry.label}
@@ -748,9 +597,9 @@ export function StatsDashboard() {
         </div>
 
         {loading ? (
-          <div className="bg-white rounded-xl border border-slate-200 p-12 text-center">
-            <Loader2 className="w-8 h-8 animate-spin text-slate-300 mx-auto" />
-            <p className="text-slate-500 mt-3">Calculando estadísticas…</p>
+          <div className="bg-surface rounded-xl border border-line p-12 text-center">
+            <Loader2 className="w-8 h-8 animate-spin text-ink-muted mx-auto" />
+            <p className="text-ink-muted mt-3">Calculando estadísticas…</p>
           </div>
         ) : error ? (
           <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-rose-700 text-sm">{error}</div>
@@ -802,10 +651,16 @@ export function StatsDashboard() {
                   />
                 </div>
 
-                {(summary.discounts > 0 || summary.tips > 0) && (
-                  <p className="text-xs text-slate-500">
+                {(summary.discounts > 0 || summary.tips > 0 || summary.refunds > 0) && (
+                  <p className="text-xs text-ink-muted">
                     Descuentos: <strong>{money(summary.discounts)}</strong> · Propinas:{' '}
                     <strong>{money(summary.tips)}</strong>
+                    {summary.refunds > 0 && (
+                      <>
+                        {' '}· Devoluciones:{' '}
+                        <strong className="text-rose-600">{money(summary.refunds)}</strong>
+                      </>
+                    )}
                   </p>
                 )}
 
@@ -827,7 +682,7 @@ export function StatsDashboard() {
                           ]),
                         ])
                       }
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       CSV
@@ -845,7 +700,7 @@ export function StatsDashboard() {
                     <div className="overflow-x-auto mt-4">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                          <tr className="text-left text-xs text-ink-muted border-b border-line-soft">
                             <th className="pb-2 font-semibold">Día</th>
                             <th className="pb-2 font-semibold text-right">Pedidos</th>
                             <th className="pb-2 font-semibold text-right">Ventas</th>
@@ -855,10 +710,10 @@ export function StatsDashboard() {
                         </thead>
                         <tbody>
                           {data.salesByDay.map((row) => (
-                            <tr key={row.day} className="border-b border-slate-50 last:border-0">
-                              <td className="py-2 text-slate-600 tabular-nums">{row.day}</td>
-                              <td className="py-2 text-right text-slate-600 tabular-nums">{row.orders}</td>
-                              <td className="py-2 text-right font-semibold text-slate-800 tabular-nums">
+                            <tr key={row.day} className="border-b border-line-soft last:border-0">
+                              <td className="py-2 text-ink-soft tabular-nums">{row.day}</td>
+                              <td className="py-2 text-right text-ink-soft tabular-nums">{row.orders}</td>
+                              <td className="py-2 text-right font-semibold text-ink tabular-nums">
                                 {money(row.revenue)}
                               </td>
                               <td className="py-2 text-right font-semibold text-emerald-600 tabular-nums">
@@ -870,9 +725,9 @@ export function StatsDashboard() {
                             </tr>
                           ))}
                           <tr className="font-bold">
-                            <td className="py-2 text-slate-800">Total</td>
-                            <td className="py-2 text-right text-slate-800 tabular-nums">{dayTotals.orders}</td>
-                            <td className="py-2 text-right text-slate-800 tabular-nums">
+                            <td className="py-2 text-ink">Total</td>
+                            <td className="py-2 text-right text-ink tabular-nums">{dayTotals.orders}</td>
+                            <td className="py-2 text-right text-ink tabular-nums">
                               {money(dayTotals.revenue)}
                             </td>
                             <td className="py-2 text-right text-emerald-700 tabular-nums">
@@ -904,7 +759,7 @@ export function StatsDashboard() {
                           ]),
                         ])
                       }
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       CSV
@@ -937,7 +792,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -954,14 +809,14 @@ export function StatsDashboard() {
                           return (
                             <div key={entry.method}>
                               <div className="flex items-center justify-between gap-2 mb-1">
-                                <p className="text-sm font-medium text-slate-700">
+                                <p className="text-sm font-medium text-ink-soft">
                                   {PAYMENT_METHOD_LABELS[entry.method] ?? 'Otro'}
                                 </p>
-                                <p className="text-sm font-semibold text-slate-700 shrink-0">
+                                <p className="text-sm font-semibold text-ink-soft shrink-0">
                                   {money(entry.total)}
                                 </p>
                               </div>
-                              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div className="h-2 bg-canvas-deep rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full bg-emerald-500"
                                   style={{
@@ -969,7 +824,7 @@ export function StatsDashboard() {
                                   }}
                                 />
                               </div>
-                              <p className="text-[11px] text-slate-400 mt-0.5">
+                              <p className="text-[11px] text-ink-muted mt-0.5">
                                 {entry.orders} cobros · {share.toFixed(1)}% del cobrado
                               </p>
                             </div>
@@ -977,7 +832,7 @@ export function StatsDashboard() {
                         })}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">
+                      <p className="text-sm text-ink-muted py-4 text-center">
                         Sin cobros registrados en este período
                       </p>
                     )}
@@ -999,7 +854,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -1011,13 +866,13 @@ export function StatsDashboard() {
                         {data.cancellations.map((row) => (
                           <div
                             key={row.reason}
-                            className="flex items-center justify-between gap-3 bg-slate-50 rounded-lg px-3 py-2.5"
+                            className="flex items-center justify-between gap-3 bg-canvas-deep rounded-lg px-3 py-2.5"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-700 truncate" title={row.reason}>
+                              <p className="text-sm font-medium text-ink-soft truncate" title={row.reason}>
                                 {row.reason}
                               </p>
-                              <p className="text-[11px] text-slate-400">{row.orders} pedidos</p>
+                              <p className="text-[11px] text-ink-muted">{row.orders} pedidos</p>
                             </div>
                             <p className="text-sm font-semibold text-rose-500 shrink-0">
                               {money(row.amount)}
@@ -1026,7 +881,7 @@ export function StatsDashboard() {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">
+                      <p className="text-sm text-ink-muted py-4 text-center">
                         Sin cancelaciones en este período
                       </p>
                     )}
@@ -1043,12 +898,12 @@ export function StatsDashboard() {
                   icon={UtensilsCrossed}
                   action={
                     <div className="flex items-center gap-2">
-                      <div className="flex bg-slate-100 rounded-lg p-0.5">
+                      <div className="flex bg-canvas-deep rounded-lg p-0.5">
                         <button
                           type="button"
                           onClick={() => setProductSort('units')}
                           className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                            productSort === 'units' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'
+                            productSort === 'units' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                           }`}
                         >
                           Unidades
@@ -1057,7 +912,7 @@ export function StatsDashboard() {
                           type="button"
                           onClick={() => setProductSort('revenue')}
                           className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
-                            productSort === 'revenue' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-500'
+                            productSort === 'revenue' ? 'bg-surface text-ink shadow-sm' : 'text-ink-muted'
                           }`}
                         >
                           Facturación
@@ -1076,7 +931,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -1087,10 +942,10 @@ export function StatsDashboard() {
                   <div className="space-y-2">
                     {sortedProducts.map((product, index) => (
                       <div key={product.key} className="flex items-center gap-3">
-                        <span className="w-6 text-xs font-bold text-slate-400 text-right shrink-0">{index + 1}</span>
+                        <span className="w-6 text-xs font-bold text-ink-muted text-right shrink-0">{index + 1}</span>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-2 mb-1">
-                            <p className="text-sm font-medium text-slate-700 truncate" title={product.name}>
+                            <p className="text-sm font-medium text-ink-soft truncate" title={product.name}>
                               {product.name}
                             </p>
                             <p className="text-sm font-semibold text-indigo-600 shrink-0">
@@ -1099,13 +954,13 @@ export function StatsDashboard() {
                                 : money(product.revenue)}
                             </p>
                           </div>
-                          <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div className="h-2 bg-canvas-deep rounded-full overflow-hidden">
                             <div
                               className={`h-full rounded-full ${productSort === 'units' ? 'bg-indigo-500' : 'bg-teal-500'}`}
                               style={{ width: `${Math.max(1, (product[productSort] / maxProductValue) * 100)}%` }}
                             />
                           </div>
-                          <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                          <p className="text-[11px] text-ink-muted mt-0.5 truncate">
                             {product.categoryName} · {productSort === 'units' ? money(product.revenue) : `${product.units} u.`}
                           </p>
                         </div>
@@ -1131,7 +986,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -1144,24 +999,24 @@ export function StatsDashboard() {
                           return (
                             <div key={category.id}>
                               <div className="flex items-center justify-between gap-2 mb-1">
-                                <p className="text-sm font-medium text-slate-700 truncate">{category.name}</p>
-                                <p className="text-sm font-semibold text-slate-700 shrink-0">
+                                <p className="text-sm font-medium text-ink-soft truncate">{category.name}</p>
+                                <p className="text-sm font-semibold text-ink-soft shrink-0">
                                   {money(category.revenue)}
                                 </p>
                               </div>
-                              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div className="h-2 bg-canvas-deep rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full bg-violet-500"
                                   style={{ width: `${Math.max(1, (category.revenue / categoryMaxRevenue) * 100)}%` }}
                                 />
                               </div>
-                              <p className="text-[11px] text-slate-400 mt-0.5">{category.units} unidades</p>
+                              <p className="text-[11px] text-ink-muted mt-0.5">{category.units} unidades</p>
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">Sin categorías con ventas</p>
+                      <p className="text-sm text-ink-muted py-4 text-center">Sin categorías con ventas</p>
                     )}
                   </Card>
 
@@ -1171,7 +1026,7 @@ export function StatsDashboard() {
                         {data.unsold.map((product) => (
                           <span
                             key={product.id}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-50 border border-slate-200 text-slate-500 text-xs font-medium"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-canvas-deep border border-line text-ink-muted text-xs font-medium"
                             title="Sin ventas en el período seleccionado"
                           >
                             {product.name}
@@ -1179,7 +1034,7 @@ export function StatsDashboard() {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">
+                      <p className="text-sm text-ink-muted py-4 text-center">
                         ¡Todos los platos del menú tuvieron ventas!
                       </p>
                     )}
@@ -1193,26 +1048,26 @@ export function StatsDashboard() {
               <>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                   {stageCards.map(({ id, title, stage }) => (
-                    <div key={id} className="bg-white rounded-xl border border-slate-200 p-4 sm:p-5">
-                      <div className="flex items-center gap-2 text-slate-500 mb-3">
+                    <div key={id} className="bg-surface rounded-xl border border-line p-4 sm:p-5">
+                      <div className="flex items-center gap-2 text-ink-muted mb-3">
                         <Clock className="w-4 h-4" />
                         <span className="text-sm font-medium">{title}</span>
                       </div>
-                      <p className="text-2xl font-black text-slate-800">
+                      <p className="text-2xl font-black text-ink">
                         {formatDuration(stage?.avg ?? null)}
                       </p>
-                      <div className="mt-3 space-y-1 text-xs text-slate-500">
+                      <div className="mt-3 space-y-1 text-xs text-ink-muted">
                         <p>
-                          Mediana: <span className="font-semibold text-slate-700">{formatDuration(stage?.median ?? null)}</span>
+                          Mediana: <span className="font-semibold text-ink-soft">{formatDuration(stage?.median ?? null)}</span>
                         </p>
                         <p>
-                          P90: <span className="font-semibold text-slate-700">{formatDuration(stage?.p90 ?? null)}</span>
+                          P90: <span className="font-semibold text-ink-soft">{formatDuration(stage?.p90 ?? null)}</span>
                         </p>
                         <p>
-                          Máximo: <span className="font-semibold text-slate-700">{formatDuration(stage?.max ?? null)}</span>
+                          Máximo: <span className="font-semibold text-ink-soft">{formatDuration(stage?.max ?? null)}</span>
                         </p>
                         <p>
-                          Pedidos: <span className="font-semibold text-slate-700">{stage?.count ?? 0}</span>
+                          Pedidos: <span className="font-semibold text-ink-soft">{stage?.count ?? 0}</span>
                         </p>
                       </div>
                     </div>
@@ -1223,17 +1078,17 @@ export function StatsDashboard() {
                   {data && data.slowestProducts.length > 0 ? (
                     <div className="space-y-2">
                       {data.slowestProducts.map((product) => (
-                        <div key={product.key} className="flex items-center justify-between gap-3 bg-slate-50 rounded-lg px-3 py-2.5">
-                          <p className="text-sm font-medium text-slate-700 truncate">{product.name}</p>
+                        <div key={product.key} className="flex items-center justify-between gap-3 bg-canvas-deep rounded-lg px-3 py-2.5">
+                          <p className="text-sm font-medium text-ink-soft truncate">{product.name}</p>
                           <div className="text-right shrink-0">
                             <p className="text-sm font-semibold text-amber-600">{formatDuration(product.avgSeconds)}</p>
-                            <p className="text-[11px] text-slate-400">{product.orders} pedidos</p>
+                            <p className="text-[11px] text-ink-muted">{product.orders} pedidos</p>
                           </div>
                         </div>
                       ))}
                     </div>
                   ) : (
-                    <p className="text-sm text-slate-400 py-4 text-center">
+                    <p className="text-sm text-ink-muted py-4 text-center">
                       Se necesitan al menos 2 pedidos terminados por plato para medir tiempos.
                     </p>
                   )}
@@ -1261,7 +1116,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -1274,24 +1129,24 @@ export function StatsDashboard() {
                           return (
                             <div key={zone.label}>
                               <div className="flex items-center justify-between gap-2 mb-1">
-                                <p className="text-sm font-medium text-slate-700 truncate">{zone.label}</p>
-                                <p className="text-sm font-semibold text-slate-700 shrink-0">
+                                <p className="text-sm font-medium text-ink-soft truncate">{zone.label}</p>
+                                <p className="text-sm font-semibold text-ink-soft shrink-0">
                                   {money(zone.revenue)}
                                 </p>
                               </div>
-                              <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                              <div className="h-2 bg-canvas-deep rounded-full overflow-hidden">
                                 <div
                                   className="h-full rounded-full bg-teal-500"
                                   style={{ width: `${Math.max(1, (zone.revenue / zoneMaxRevenue) * 100)}%` }}
                                 />
                               </div>
-                              <p className="text-[11px] text-slate-400 mt-0.5">{zone.orders} pedidos</p>
+                              <p className="text-[11px] text-ink-muted mt-0.5">{zone.orders} pedidos</p>
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">Sin datos</p>
+                      <p className="text-sm text-ink-muted py-4 text-center">Sin datos</p>
                     )}
                   </Card>
 
@@ -1311,7 +1166,7 @@ export function StatsDashboard() {
                             ]),
                           ])
                         }
-                        className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CSV
@@ -1323,13 +1178,13 @@ export function StatsDashboard() {
                         {data.channels.map((channel) => (
                           <div
                             key={channel.label}
-                            className="flex items-center justify-between gap-3 bg-slate-50 rounded-lg px-3 py-2.5"
+                            className="flex items-center justify-between gap-3 bg-canvas-deep rounded-lg px-3 py-2.5"
                           >
                             <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-700 truncate">
+                              <p className="text-sm font-medium text-ink-soft truncate">
                                 {CHANNEL_LABELS[channel.label] ?? channel.label}
                               </p>
-                              <p className="text-[11px] text-slate-400">{channel.orders} pedidos</p>
+                              <p className="text-[11px] text-ink-muted">{channel.orders} pedidos</p>
                             </div>
                             <p className="text-sm font-semibold text-teal-600 shrink-0">
                               {money(channel.revenue)}
@@ -1338,7 +1193,7 @@ export function StatsDashboard() {
                         ))}
                       </div>
                     ) : (
-                      <p className="text-sm text-slate-400 py-4 text-center">Sin datos</p>
+                      <p className="text-sm text-ink-muted py-4 text-center">Sin datos</p>
                     )}
                   </Card>
                 </div>
@@ -1361,7 +1216,7 @@ export function StatsDashboard() {
                           ]),
                         ])
                       }
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       CSV
@@ -1372,7 +1227,7 @@ export function StatsDashboard() {
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm">
                         <thead>
-                          <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                          <tr className="text-left text-xs text-ink-muted border-b border-line-soft">
                             <th className="pb-2 font-semibold">Salón</th>
                             <th className="pb-2 font-semibold">Mesa</th>
                             <th className="pb-2 font-semibold text-right">Pedidos</th>
@@ -1382,21 +1237,21 @@ export function StatsDashboard() {
                         </thead>
                         <tbody>
                           {data.tables.map((row) => (
-                            <tr key={`${row.zone}-${row.table}`} className="border-b border-slate-50 last:border-0">
-                              <td className="py-2.5 text-slate-600">{row.zone}</td>
-                              <td className="py-2.5 font-semibold text-slate-800">Nº {row.table}</td>
-                              <td className="py-2.5 text-right text-slate-600">{row.orders}</td>
+                            <tr key={`${row.zone}-${row.table}`} className="border-b border-line-soft last:border-0">
+                              <td className="py-2.5 text-ink-soft">{row.zone}</td>
+                              <td className="py-2.5 font-semibold text-ink">Nº {row.table}</td>
+                              <td className="py-2.5 text-right text-ink-soft">{row.orders}</td>
                               <td className="py-2.5 text-right font-semibold text-indigo-600">
                                 {money(row.revenue)}
                               </td>
-                              <td className="py-2.5 text-right text-slate-500">{formatDuration(row.avgSeconds)}</td>
+                              <td className="py-2.5 text-right text-ink-muted">{formatDuration(row.avgSeconds)}</td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
                   ) : (
-                    <p className="text-sm text-slate-400 py-4 text-center">Sin pedidos con mesa en este período</p>
+                    <p className="text-sm text-ink-muted py-4 text-center">Sin pedidos con mesa en este período</p>
                   )}
                 </Card>
               </>
@@ -1443,14 +1298,14 @@ export function StatsDashboard() {
                           ]),
                         ])
                       }
-                      className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold transition-colors"
+                      className="flex items-center gap-1.5 px-3 py-1.5 bg-canvas-deep hover:bg-line text-ink-soft rounded-lg text-xs font-semibold transition-colors"
                     >
                       <Download className="w-3.5 h-3.5" />
                       CSV
                     </button>
                   }
                 >
-                  <p className="mb-3 text-xs text-slate-400">
+                  <p className="mb-3 text-xs text-ink-muted">
                     Elegí un trabajador para ver su perfil del período.
                   </p>
                   {data && data.workers.length > 0 ? (
@@ -1466,7 +1321,7 @@ export function StatsDashboard() {
                             className={`flex flex-col rounded-xl border p-3 text-left transition-all duration-150 ${
                               selected
                                 ? 'border-violet-300 bg-violet-50/60 ring-2 ring-violet-500/15'
-                                : 'border-slate-200 bg-white hover:border-violet-200 hover:bg-slate-50/60'
+                                : 'border-line bg-surface hover:border-violet-200 hover:bg-canvas-deep/60'
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -1477,12 +1332,12 @@ export function StatsDashboard() {
                               </span>
                               <div className="min-w-0">
                                 <p
-                                  className="truncate text-sm font-semibold text-slate-800"
+                                  className="truncate text-sm font-semibold text-ink"
                                   title={worker.name}
                                 >
                                   {worker.name}
                                 </p>
-                                <p className="truncate text-[11px] text-slate-400">
+                                <p className="truncate text-[11px] text-ink-muted">
                                   {workerRoleLabel(worker.role)}
                                 </p>
                               </div>
@@ -1494,12 +1349,12 @@ export function StatsDashboard() {
                                     <p className="text-sm font-bold text-teal-600 tabular-nums">
                                       {worker.finishedOrders} terminados
                                     </p>
-                                    <p className="shrink-0 text-[11px] text-slate-400">
+                                    <p className="shrink-0 text-[11px] text-ink-muted">
                                       {formatDuration(worker.avgPrepSeconds)} prom.
                                     </p>
                                   </>
                                 ) : (
-                                  <p className="text-sm font-semibold text-slate-400">
+                                  <p className="text-sm font-semibold text-ink-muted">
                                     Sin actividad
                                   </p>
                                 )
@@ -1508,7 +1363,7 @@ export function StatsDashboard() {
                                   <p className="text-sm font-bold text-emerald-600 tabular-nums">
                                     {money(worker.collected)}
                                   </p>
-                                  <p className="shrink-0 text-[11px] text-slate-400">
+                                  <p className="shrink-0 text-[11px] text-ink-muted">
                                     {worker.paidOrders} cobros
                                   </p>
                                 </>
@@ -1519,7 +1374,7 @@ export function StatsDashboard() {
                                       ? `${worker.createdOrders} tomados`
                                       : 'Sin actividad'}
                                   </p>
-                                  <p className="shrink-0 text-[11px] text-slate-400">
+                                  <p className="shrink-0 text-[11px] text-ink-muted">
                                     {worker.createdOrders > 0 ? 'sin cobros aún' : 'en el período'}
                                   </p>
                                 </>
@@ -1530,15 +1385,15 @@ export function StatsDashboard() {
                       })}
                     </div>
                   ) : (
-                    <p className="py-4 text-center text-sm text-slate-400">
+                    <p className="py-4 text-center text-sm text-ink-muted">
                       Sin personal cargado
                     </p>
                   )}
                 </Card>
 
                 {selectedWorker && (
-                  <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
-                    <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 p-4 sm:p-5">
+                  <div className="overflow-hidden rounded-2xl border border-line bg-surface">
+                    <div className="flex flex-wrap items-center gap-3 border-b border-line-soft p-4 sm:p-5">
                       <span
                         className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-sm font-bold ${WORKER_AVATAR_CLASSES[selectedWorker.role]}`}
                       >
@@ -1546,14 +1401,14 @@ export function StatsDashboard() {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="truncate text-base font-bold text-slate-800">
+                          <h3 className="truncate text-base font-bold text-ink">
                             Perfil de {selectedWorker.name}
                           </h3>
                           <span className="inline-flex rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
                             {workerRoleLabel(selectedWorker.role)}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-xs text-slate-400">
+                        <p className="mt-0.5 text-xs text-ink-muted">
                           {formatLastActivity(selectedWorker.lastActivityAt)}
                         </p>
                       </div>
@@ -1571,7 +1426,7 @@ export function StatsDashboard() {
                       ))}
                     </div>
                     {!hasSelectedActivity && (
-                      <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-400 sm:px-5">
+                      <div className="border-t border-line-soft px-4 py-3 text-xs text-ink-muted sm:px-5">
                         {selectedWorker.role === 'kitchen'
                           ? 'Sin acciones de cocina atribuidas en este período. Probá con otro rango o esperá a que cocina empiece pedidos.'
                           : 'Sin acciones atribuidas en este período. Probá con otro rango o esperá a que se registren pedidos nuevos.'}
@@ -1580,30 +1435,30 @@ export function StatsDashboard() {
                   </div>
                 )}
 
-                <details className="group rounded-2xl border border-slate-200 bg-white">
+                <details className="group rounded-2xl border border-line bg-surface">
                   <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 [&::-webkit-details-marker]:hidden sm:p-5">
                     <div className="flex items-center gap-2">
-                      <Users className="h-4 w-4 text-slate-400" />
+                      <Users className="h-4 w-4 text-ink-muted" />
                       <div>
-                        <h3 className="text-sm font-bold text-slate-800">Comparación del equipo</h3>
-                        <p className="text-xs text-slate-400">
+                        <h3 className="text-sm font-bold text-ink">Comparación del equipo</h3>
+                        <p className="text-xs text-ink-muted">
                           Compará el rendimiento dentro de cada rol.
                         </p>
                       </div>
                     </div>
-                    <ChevronDown className="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" />
+                    <ChevronDown className="h-4 w-4 shrink-0 text-ink-muted transition-transform group-open:rotate-180" />
                   </summary>
-                  <div className="grid gap-4 border-t border-slate-100 p-4 sm:p-5 lg:grid-cols-2">
+                  <div className="grid gap-4 border-t border-line-soft p-4 sm:p-5 lg:grid-cols-2">
                     {floorWorkers.length > 0 && (
-                      <div className="min-w-0 rounded-xl border border-slate-200">
-                        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2.5">
-                          <Receipt className="h-3.5 w-3.5 text-slate-400" />
-                          <h4 className="text-xs font-bold text-slate-700">Salón y caja</h4>
+                      <div className="min-w-0 rounded-xl border border-line">
+                        <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2.5">
+                          <Receipt className="h-3.5 w-3.5 text-ink-muted" />
+                          <h4 className="text-xs font-bold text-ink-soft">Salón y caja</h4>
                         </div>
                         <div className="overflow-x-auto">
                           <table className="w-full min-w-[560px] text-sm">
                             <thead>
-                              <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                              <tr className="text-left text-xs text-ink-muted border-b border-line-soft">
                                 <th className="px-3 pb-2 pt-3 font-semibold">Trabajador</th>
                                 <th className="pb-2 pr-3 pt-3 font-semibold text-right">Tomados</th>
                                 <th className="pb-2 pr-3 pt-3 font-semibold text-right">Cobros</th>
@@ -1618,7 +1473,7 @@ export function StatsDashboard() {
                                 return (
                                   <tr
                                     key={worker.id}
-                                    className={`border-b border-slate-50 last:border-0 ${
+                                    className={`border-b border-line-soft last:border-0 ${
                                       selected ? 'bg-violet-50/60' : ''
                                     }`}
                                   >
@@ -1629,16 +1484,16 @@ export function StatsDashboard() {
                                         onSelect={() => setSelectedWorkerId(worker.id)}
                                       />
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-soft tabular-nums">
                                       {worker.createdOrders}
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-soft tabular-nums">
                                       {worker.paidOrders}
                                     </td>
                                     <td className="py-2.5 pr-3 text-right font-semibold text-emerald-600 tabular-nums">
                                       {money(worker.collected)}
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-soft tabular-nums">
                                       {money(worker.averageTicket)}
                                     </td>
                                     <td className="py-2.5 pr-3 text-right text-rose-500 tabular-nums">
@@ -1656,15 +1511,15 @@ export function StatsDashboard() {
                     )}
 
                     {kitchenWorkers.length > 0 && (
-                      <div className="min-w-0 rounded-xl border border-slate-200">
-                        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2.5">
-                          <UtensilsCrossed className="h-3.5 w-3.5 text-slate-400" />
-                          <h4 className="text-xs font-bold text-slate-700">Cocina</h4>
+                      <div className="min-w-0 rounded-xl border border-line">
+                        <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2.5">
+                          <UtensilsCrossed className="h-3.5 w-3.5 text-ink-muted" />
+                          <h4 className="text-xs font-bold text-ink-soft">Cocina</h4>
                         </div>
                         <div className="overflow-x-auto">
                           <table className="w-full min-w-[480px] text-sm">
                             <thead>
-                              <tr className="text-left text-xs text-slate-400 border-b border-slate-100">
+                              <tr className="text-left text-xs text-ink-muted border-b border-line-soft">
                                 <th className="px-3 pb-2 pt-3 font-semibold">Trabajador</th>
                                 <th className="pb-2 pr-3 pt-3 font-semibold text-right">Iniciados</th>
                                 <th className="pb-2 pr-3 pt-3 font-semibold text-right">Terminados</th>
@@ -1678,7 +1533,7 @@ export function StatsDashboard() {
                                 return (
                                   <tr
                                     key={worker.id}
-                                    className={`border-b border-slate-50 last:border-0 ${
+                                    className={`border-b border-line-soft last:border-0 ${
                                       selected ? 'bg-violet-50/60' : ''
                                     }`}
                                   >
@@ -1689,13 +1544,13 @@ export function StatsDashboard() {
                                         onSelect={() => setSelectedWorkerId(worker.id)}
                                       />
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-soft tabular-nums">
                                       {worker.startedOrders}
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-600 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-soft tabular-nums">
                                       {worker.finishedOrders}
                                     </td>
-                                    <td className="py-2.5 pr-3 text-right text-slate-500 tabular-nums">
+                                    <td className="py-2.5 pr-3 text-right text-ink-muted tabular-nums">
                                       {formatDuration(worker.avgPrepSeconds)}
                                     </td>
                                     <td className="py-2.5 pr-3 text-right text-rose-500 tabular-nums">
@@ -1714,7 +1569,7 @@ export function StatsDashboard() {
                   </div>
                 </details>
 
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-ink-muted">
                   Solo se atribuyen las acciones hechas con un usuario registrado. Los pedidos
                   del menú QR no se asignan a personal y el conteo de &quot;tomados&quot; empieza a
                   registrarse con esta versión.

@@ -613,7 +613,7 @@ export function DiningRoom({
   const renderMenuItem = (item: MenuItem, showCategory = false) => (
     <div
       key={item.id}
-      className="flex items-center gap-1 rounded-lg border border-transparent bg-slate-50 p-3 pr-2 transition-all duration-150 hover:border-indigo-200 hover:bg-indigo-50"
+      className="flex items-center gap-1 rounded-lg border border-transparent bg-canvas-deep p-3 pr-2 transition-all duration-150 hover:border-indigo-200 hover:bg-indigo-50"
     >
       <button
         type="button"
@@ -621,13 +621,13 @@ export function DiningRoom({
         className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
       >
         <span className="min-w-0">
-          <span className="block truncate text-sm text-slate-700">{item.name}</span>
+          <span className="block truncate text-sm text-ink-soft">{item.name}</span>
           {(showCategory ||
             (item.optionGroups?.length ?? 0) > 0 ||
             (item.stock !== null && item.stock !== undefined)) && (
-            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400">
+            <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-muted">
               {showCategory && (
-                <span className="rounded bg-slate-200/70 px-1.5 py-0.5 font-medium text-slate-500">
+                <span className="rounded bg-line/70 px-1.5 py-0.5 font-medium text-ink-muted">
                   {categoryNameById.get(item.categoryId)}
                 </span>
               )}
@@ -653,7 +653,7 @@ export function DiningRoom({
         disabled={stockToggling === item.id}
         title="Marcar como agotado"
         aria-label={`Marcar ${item.name} como agotado`}
-        className="shrink-0 rounded-lg p-2 text-slate-300 transition-colors hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
+        className="shrink-0 rounded-lg p-2 text-ink-muted transition-colors hover:bg-rose-50 hover:text-rose-500 disabled:opacity-40"
       >
         <EyeOff className="h-4 w-4" aria-hidden="true" />
       </button>
@@ -678,17 +678,17 @@ export function DiningRoom({
 
   const renderCartHeader = (variant: 'desktop' | 'sheet') => (
     <div className="mb-4 flex items-start gap-3">
-      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-700">
+      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-action">
         <Send className="h-4 w-4 text-white" aria-hidden="true" />
       </div>
       <div className="min-w-0 flex-1">
         <h2
           id={`order-cart-${variant}-title`}
-          className="text-base font-bold text-slate-800"
+          className="text-base font-bold text-ink"
         >
           Pedido actual
         </h2>
-        <p className="truncate text-xs text-slate-400">
+        <p className="truncate text-xs text-ink-muted">
           {orderMode === 'counter'
             ? 'Mostrador · sin mesa'
             : tableNumber
@@ -697,7 +697,7 @@ export function DiningRoom({
         </p>
       </div>
       {cartCount > 0 && (
-        <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+        <span className="rounded-full bg-canvas-deep px-2 py-0.5 text-[11px] font-bold text-ink-soft">
           {cartCount}
         </span>
       )}
@@ -707,7 +707,7 @@ export function DiningRoom({
           onClick={() => setCartOpen(false)}
           aria-label="Cerrar pedido"
           autoFocus
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-canvas-deep hover:text-ink-soft"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
@@ -749,9 +749,9 @@ export function DiningRoom({
       )}
 
       {cart.length === 0 ? (
-        <div className="py-8 text-center text-sm text-slate-400">
-          <UtensilsCrossed className="mx-auto mb-2 h-7 w-7 text-slate-300" aria-hidden="true" />
-          <p className="font-medium text-slate-500">Todavía no agregaste platos.</p>
+        <div className="py-8 text-center text-sm text-ink-muted">
+          <UtensilsCrossed className="mx-auto mb-2 h-7 w-7 text-ink-muted" aria-hidden="true" />
+          <p className="font-medium text-ink-muted">Todavía no agregaste platos.</p>
           <p className="mt-1 text-xs">Tocá un plato del menú para sumarlo.</p>
         </div>
       ) : (
@@ -760,18 +760,18 @@ export function DiningRoom({
             {cart.map((item) => (
               <div
                 key={item.lineId}
-                className="flex items-center gap-2 rounded-lg bg-slate-50 p-2.5"
+                className="flex items-center gap-2 rounded-lg bg-canvas-deep p-2.5"
               >
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium text-slate-700">
+                  <p className="truncate text-sm font-medium text-ink-soft">
                     {item.name}
                   </p>
                   {item.modifiers.length > 0 && (
-                    <p className="truncate text-[11px] text-slate-400">
+                    <p className="truncate text-[11px] text-ink-muted">
                       {summarizeModifiers(item.modifiers)}
                     </p>
                   )}
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-ink-muted">
                     {money(item.price)} c/u
                     {item.quantity > 1 ? ` · ${money(item.price * item.quantity)}` : ''}
                   </p>
@@ -781,11 +781,11 @@ export function DiningRoom({
                     type="button"
                     onClick={() => updateQuantity(item.lineId, -1)}
                     aria-label={`Quitar una unidad de ${item.name}`}
-                    className="flex h-9 w-9 items-center justify-center rounded bg-slate-200 transition-colors hover:bg-slate-300 sm:h-8 sm:w-8"
+                    className="flex h-9 w-9 items-center justify-center rounded bg-line transition-colors hover:bg-line sm:h-8 sm:w-8"
                   >
-                    <Minus className="h-3 w-3 text-slate-600" aria-hidden="true" />
+                    <Minus className="h-3 w-3 text-ink-soft" aria-hidden="true" />
                   </button>
-                  <span className="w-7 text-center text-sm font-bold text-slate-800">
+                  <span className="w-7 text-center text-sm font-bold text-ink">
                     {item.quantity}
                   </span>
                   <button
@@ -817,13 +817,13 @@ export function DiningRoom({
             Vaciar pedido
           </button>
 
-          <div className="mb-3 border-t border-slate-200 pt-3">
+          <div className="mb-3 border-t border-line pt-3">
             <label
               htmlFor={`order-customer-${variant}`}
-              className="mb-1.5 block text-sm font-semibold text-slate-600"
+              className="mb-1.5 block text-sm font-semibold text-ink-soft"
             >
               Nombre del cliente{' '}
-              <span className="font-normal text-slate-400">(opcional)</span>
+              <span className="font-normal text-ink-muted">(opcional)</span>
             </label>
             <input
               id={`order-customer-${variant}`}
@@ -834,16 +834,16 @@ export function DiningRoom({
               placeholder={
                 orderMode === 'counter' ? 'Ej: Juan / Para llevar' : 'Ej: Juan García'
               }
-              className="w-full rounded-lg border border-slate-200 px-3 py-2.5 text-base text-slate-800 placeholder:text-slate-400 sm:text-sm"
+              className="w-full rounded-lg border border-line px-3 py-2.5 text-base text-ink placeholder:text-ink-muted sm:text-sm"
             />
           </div>
 
-          <div className="mb-3 border-t border-slate-200 pt-3">
+          <div className="mb-3 border-t border-line pt-3">
             <div className="mb-2 flex items-center gap-2">
-              <MessageSquare className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              <MessageSquare className="h-4 w-4 text-ink-muted" aria-hidden="true" />
               <label
                 htmlFor={`order-notes-${variant}`}
-                className="text-sm font-semibold text-slate-600"
+                className="text-sm font-semibold text-ink-soft"
               >
                 Notas especiales
               </label>
@@ -855,12 +855,12 @@ export function DiningRoom({
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Ej: Sin cebolla, término medio"
               rows={2}
-              className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-base sm:text-sm"
+              className="w-full resize-none rounded-lg border border-line px-3 py-2 text-base sm:text-sm"
             />
           </div>
 
-          <div className="mb-4 flex items-center justify-between border-t border-slate-200 pt-3">
-            <span className="font-semibold text-slate-600">Total</span>
+          <div className="mb-4 flex items-center justify-between border-t border-line pt-3">
+            <span className="font-semibold text-ink-soft">Total</span>
             <span className="text-xl font-bold text-indigo-600">
               {money(getTotal())}
             </span>
@@ -870,7 +870,7 @@ export function DiningRoom({
             type="button"
             onClick={() => void handleSubmit()}
             disabled={!canSubmit}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 py-3 text-sm font-semibold text-white transition-all duration-150 hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+            className="flex w-full items-center justify-center gap-2 rounded-lg bg-teal-600 py-3 text-sm font-semibold text-white transition-all duration-150 hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-line"
           >
             <Send className="h-4 w-4" aria-hidden="true" />
             {submitLabel}
@@ -891,21 +891,21 @@ export function DiningRoom({
     <div className="p-4 sm:p-6 lg:pb-6">
 
       <div className="mx-auto max-w-[1600px] space-y-4">
-        <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+        <div className="rounded-xl border border-line bg-surface p-4 sm:p-5">
             <div className="mb-4 flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-600">
                 <User className="w-4 h-4 text-white" aria-hidden="true" />
               </div>
               <div>
-                <h2 className="text-base font-bold text-slate-800">Datos del pedido</h2>
-                <p className="text-xs text-slate-400">
+                <h2 className="text-base font-bold text-ink">Datos del pedido</h2>
+                <p className="text-xs text-ink-muted">
                   Elegí mesa o mostrador y cargá los platos.
                 </p>
               </div>
             </div>
 
             <div className="mb-4">
-              <p className="mb-2 block text-sm font-semibold text-slate-600">
+              <p className="mb-2 block text-sm font-semibold text-ink-soft">
                 Tipo de pedido
               </p>
               <div
@@ -925,7 +925,7 @@ export function DiningRoom({
                   className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
                     orderMode === 'table'
                       ? 'bg-teal-600 text-white shadow-lg shadow-teal-600/20'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-canvas-deep text-ink-soft hover:bg-line'
                   }`}
                 >
                   <UtensilsCrossed className="h-4 w-4" aria-hidden="true" />
@@ -943,14 +943,14 @@ export function DiningRoom({
                   className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-all duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${
                     orderMode === 'counter'
                       ? 'bg-teal-600 text-white shadow-lg shadow-teal-600/20'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      : 'bg-canvas-deep text-ink-soft hover:bg-line'
                   }`}
                 >
                   <ShoppingBag className="h-4 w-4" aria-hidden="true" />
                   Mostrador
                 </button>
               </div>
-              <p className="mt-2 text-xs text-slate-400">
+              <p className="mt-2 text-xs text-ink-muted">
                 {orderMode === 'counter'
                   ? 'No requiere mesa ni QR. La comanda llega a Cocina y se cobra desde Caja.'
                   : 'Elegí una mesa para asociar la comanda y ver su cuenta abierta.'}
@@ -959,11 +959,11 @@ export function DiningRoom({
 
             {orderMode === 'table' && (
               <div className="mb-4">
-                <label className="mb-2 block text-sm font-semibold text-slate-600">
+                <label className="mb-2 block text-sm font-semibold text-ink-soft">
                   Zona
                 </label>
                 {loadingZones ? (
-                  <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-4 py-3 text-sm text-slate-400">
+                  <div className="flex items-center gap-2 rounded-lg bg-canvas-deep px-4 py-3 text-sm text-ink-muted">
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                     Cargando zonas…
                   </div>
@@ -991,7 +991,7 @@ export function DiningRoom({
                         className={`flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium transition-all duration-150 ${
                           selectedZone === zone.slug
                             ? 'bg-teal-600 text-white shadow-lg shadow-teal-600/20'
-                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            : 'bg-canvas-deep text-ink-soft hover:bg-line'
                         }`}
                       >
                         <MapPin className="h-4 w-4" aria-hidden="true" />
@@ -1010,10 +1010,10 @@ export function DiningRoom({
                     showTableSummary ? 'hidden xl:flex' : 'flex'
                   }`}
                 >
-                  <label className="block text-sm font-semibold text-slate-600">
+                  <label className="block text-sm font-semibold text-ink-soft">
                     Mesa
                   </label>
-                  <span className="text-xs text-slate-400">
+                  <span className="text-xs text-ink-muted">
                     {loadingTables
                       ? 'Actualizando…'
                       : `${tables.length} mesa${tables.length === 1 ? '' : 's'}`}
@@ -1063,7 +1063,7 @@ export function DiningRoom({
                       <button
                         type="button"
                         onClick={() => setTablePickerOpen(true)}
-                        className={`min-h-10 shrink-0 rounded-lg border bg-white px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        className={`min-h-10 shrink-0 rounded-lg border bg-surface px-3 py-1.5 text-xs font-semibold transition-colors ${
                           tableSummaryInvalid
                             ? 'border-rose-200 text-rose-700 hover:bg-rose-100'
                             : 'border-teal-200 text-teal-700 hover:bg-teal-100'
@@ -1077,7 +1077,7 @@ export function DiningRoom({
 
                 <div className={showTableSummary ? 'hidden xl:block' : ''}>
                   {loadingTables ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-4 text-sm text-slate-400">
+                    <div className="flex items-center gap-2 rounded-lg border border-line bg-canvas-deep px-3 py-4 text-sm text-ink-muted">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       Cargando mesas…
                     </div>
@@ -1087,7 +1087,7 @@ export function DiningRoom({
                       <button
                         type="button"
                         onClick={() => setTablesRefreshKey((current) => current + 1)}
-                        className="mt-2 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-rose-100"
+                        className="mt-2 rounded-lg border border-rose-200 bg-surface px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-rose-100"
                       >
                         Reintentar
                       </button>
@@ -1139,7 +1139,7 @@ export function DiningRoom({
                                     ? 'border-teal-600 bg-teal-50 shadow-sm'
                                     : account
                                       ? 'border-amber-200 bg-amber-50/40 hover:border-amber-300'
-                                      : 'border-slate-200 bg-white hover:border-slate-300'
+                                      : 'border-line bg-surface hover:border-line'
                                 }`}
                               >
                                 <span
@@ -1148,12 +1148,12 @@ export function DiningRoom({
                                 />
                                 <span
                                   className={`text-lg font-black leading-none ${
-                                    selected ? 'text-teal-700' : 'text-slate-800'
+                                    selected ? 'text-teal-700' : 'text-ink'
                                   }`}
                                 >
                                   {table.number}
                                 </span>
-                                <span className="mt-1 max-w-full truncate text-center text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                <span className="mt-1 max-w-full truncate text-center text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
                                   {account
                                     ? money(account.total)
                                     : TABLE_STATUS_SHORT[table.status]}
@@ -1162,7 +1162,7 @@ export function DiningRoom({
                             );
                           })}
                       </div>
-                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-ink-muted">
                         <span className="flex items-center gap-1">
                           <span className="h-2 w-2 rounded-full bg-teal-500" />
                           Disponible
@@ -1196,21 +1196,21 @@ export function DiningRoom({
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_320px] 2xl:grid-cols-[minmax(0,1fr)_380px]">
-          <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+          <div className="rounded-xl border border-line bg-surface p-4 sm:p-5">
             <div className="mb-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600">
                   <UtensilsCrossed className="h-4 w-4 text-white" aria-hidden="true" />
                 </div>
                 <div>
-                  <h2 className="text-base font-bold text-slate-800">Menú</h2>
-                  <p className="text-xs text-slate-400">
+                  <h2 className="text-base font-bold text-ink">Menú</h2>
+                  <p className="text-xs text-ink-muted">
                     Buscá un plato o navegá por categorías.
                   </p>
                 </div>
               </div>
               {!loadingMenu && menuItems.length > 0 && (
-                <span className="shrink-0 rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
+                <span className="shrink-0 rounded-full bg-canvas-deep px-2.5 py-1 text-[11px] font-semibold text-ink-muted">
                   {menuItems.filter(isOrderable).length} disponibles
                 </span>
               )}
@@ -1218,8 +1218,8 @@ export function DiningRoom({
 
             {loadingMenu ? (
               <div className="py-8 text-center">
-                <Loader2 className="mx-auto h-6 w-6 animate-spin text-slate-400" />
-                <p className="mt-2 text-slate-500">Cargando menú...</p>
+                <Loader2 className="mx-auto h-6 w-6 animate-spin text-ink-muted" />
+                <p className="mt-2 text-ink-muted">Cargando menú...</p>
               </div>
             ) : menuError && menuItems.length === 0 ? (
               <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
@@ -1231,15 +1231,15 @@ export function DiningRoom({
                     setMenuError('');
                     void loadMenu(true);
                   }}
-                  className="mt-2 rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-rose-100"
+                  className="mt-2 rounded-lg border border-rose-200 bg-surface px-3 py-1.5 text-xs font-semibold transition-colors hover:bg-rose-100"
                 >
                   Reintentar
                 </button>
               </div>
             ) : menuItems.length === 0 ? (
               <div className="py-8 text-center">
-                <p className="text-slate-500">No hay items en el menú.</p>
-                <p className="mt-1 text-sm text-slate-400">
+                <p className="text-ink-muted">No hay items en el menú.</p>
+                <p className="mt-1 text-sm text-ink-muted">
                   Ve a Configuración para agregar productos.
                 </p>
               </div>
@@ -1247,7 +1247,7 @@ export function DiningRoom({
               <>
                 <div className="relative mb-3">
                   <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400"
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
                     aria-hidden="true"
                   />
                   <input
@@ -1256,14 +1256,14 @@ export function DiningRoom({
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Buscar plato o bebida..."
                     aria-label="Buscar en el menú"
-                    className="w-full rounded-lg border border-slate-200 py-2.5 pl-9 pr-10 text-base text-slate-800 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 sm:text-sm"
+                    className="w-full rounded-lg border border-line py-2.5 pl-9 pr-10 text-base text-ink placeholder:text-ink-muted focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20 sm:text-sm"
                   />
                   {search && (
                     <button
                       type="button"
                       onClick={() => setSearch('')}
                       aria-label="Limpiar búsqueda"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-ink-muted hover:bg-canvas-deep hover:text-ink-soft"
                     >
                       <X className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -1272,7 +1272,7 @@ export function DiningRoom({
 
                 {searchActive ? (
                   <div>
-                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
                       {searchMatches.length} resultado
                       {searchMatches.length === 1 ? '' : 's'} para “{search.trim()}”
                     </p>
@@ -1283,7 +1283,7 @@ export function DiningRoom({
                       </div>
                     ) : (
                       searchSoldOut.length === 0 && (
-                        <p className="py-8 text-center text-sm text-slate-400">
+                        <p className="py-8 text-center text-sm text-ink-muted">
                           No encontramos platos disponibles con ese nombre.
                         </p>
                       )
@@ -1291,7 +1291,7 @@ export function DiningRoom({
 
                     {searchSoldOut.length > 0 && (
                       <div className="mt-4">
-                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
                           Sin stock ({searchSoldOut.length})
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -1307,7 +1307,7 @@ export function DiningRoom({
                     </div>
                     {menuItems.filter((item) => !isOrderable(item)).length > 0 && (
                       <div className="mt-4">
-                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
                           Sin stock
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -1334,7 +1334,7 @@ export function DiningRoom({
                           className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-medium transition-all duration-150 ${
                             effectiveCategory === category.id
                               ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              : 'bg-canvas-deep text-ink-soft hover:bg-line'
                           }`}
                         >
                           {category.name}
@@ -1343,7 +1343,7 @@ export function DiningRoom({
                     </div>
 
                     {availableItems.length === 0 ? (
-                      <p className="py-8 text-center text-sm text-slate-400">
+                      <p className="py-8 text-center text-sm text-ink-muted">
                         Esta categoría no tiene platos disponibles.
                       </p>
                     ) : (
@@ -1354,7 +1354,7 @@ export function DiningRoom({
 
                     {soldOutItems.length > 0 && (
                       <div className="mt-4">
-                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                        <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-muted">
                           Sin stock ({soldOutItems.length})
                         </p>
                         <div className="flex flex-wrap gap-2">
@@ -1371,7 +1371,7 @@ export function DiningRoom({
                     <aside className="hidden self-start md:sticky md:top-20 md:block">
             <div
               id="order-cart"
-              className="rounded-xl border border-slate-200 bg-white p-5 md:max-h-[calc(100dvh-10rem)] md:overflow-y-auto lg:max-h-[calc(100dvh-6rem)]"
+              className="rounded-xl border border-line bg-surface p-5 md:max-h-[calc(100dvh-10rem)] md:overflow-y-auto lg:max-h-[calc(100dvh-6rem)]"
             >
               {renderCartHeader('desktop')}
               {renderCartBody('desktop')}
@@ -1417,10 +1417,10 @@ export function DiningRoom({
           <button
             type="button"
             onClick={() => setCartOpen(true)}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-white shadow-2xl"
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-action px-4 py-3 text-white shadow-2xl"
           >
             <span className="flex min-w-0 items-center gap-2.5">
-              <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-white/15 px-1.5 text-xs font-bold">
+              <span className="flex h-8 min-w-8 items-center justify-center rounded-full bg-surface/15 px-1.5 text-xs font-bold">
                 {cartCount}
               </span>
               <span className="min-w-0 text-left">
@@ -1441,7 +1441,7 @@ export function DiningRoom({
 
       {cartOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 backdrop-blur-sm md:hidden"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm md:hidden"
           role="presentation"
           onClick={() => setCartOpen(false)}
         >
@@ -1449,12 +1449,12 @@ export function DiningRoom({
             role="dialog"
             aria-modal="true"
             aria-labelledby="order-cart-sheet-title"
-            className="sheet-in flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl"
+            className="sheet-in flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl bg-surface shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="shrink-0 border-b border-slate-100 px-4 pb-1 pt-2">
+            <div className="shrink-0 border-b border-line-soft px-4 pb-1 pt-2">
               <div className="mb-2 flex justify-center">
-                <span className="h-1.5 w-10 rounded-full bg-slate-200" aria-hidden="true" />
+                <span className="h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
               </div>
               {renderCartHeader('sheet')}
             </div>
@@ -1488,7 +1488,7 @@ export function DiningRoom({
 
       {customizingItem && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-overlay backdrop-blur-sm sm:items-center sm:p-4"
           role="presentation"
           onClick={() => setCustomizingItem(null)}
         >
@@ -1496,18 +1496,18 @@ export function DiningRoom({
             role="dialog"
             aria-modal="true"
             aria-labelledby="custom-item-title"
-            className="sheet-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white shadow-2xl sm:max-h-[90vh] sm:rounded-xl"
+            className="sheet-in max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-surface shadow-2xl sm:max-h-[90vh] sm:rounded-xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex justify-center pt-2 sm:hidden">
-              <span className="h-1.5 w-10 rounded-full bg-slate-200" aria-hidden="true" />
+              <span className="h-1.5 w-10 rounded-full bg-line" aria-hidden="true" />
             </div>
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 p-4">
+            <div className="flex items-start justify-between gap-3 border-b border-line-soft p-4">
               <div className="min-w-0">
-                <h3 id="custom-item-title" className="truncate font-bold text-slate-800">
+                <h3 id="custom-item-title" className="truncate font-bold text-ink">
                   {customizingItem.name}
                 </h3>
-                <p className="mt-0.5 text-xs text-slate-400">
+                <p className="mt-0.5 text-xs text-ink-muted">
                   {money(customUnitPrice)} por unidad
                 </p>
               </div>
@@ -1516,7 +1516,7 @@ export function DiningRoom({
                 onClick={() => setCustomizingItem(null)}
                 aria-label="Cerrar"
                 autoFocus
-                className="flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                className="flex h-10 w-10 items-center justify-center rounded-lg text-ink-muted hover:bg-canvas-deep hover:text-ink-soft"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1534,18 +1534,18 @@ export function DiningRoom({
               />
               {customError && <p className="text-sm text-rose-600">{customError}</p>}
 
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">
-                <span className="text-sm font-semibold text-slate-600">Cantidad</span>
+              <div className="flex items-center justify-between rounded-lg border border-line bg-canvas-deep px-3 py-2.5">
+                <span className="text-sm font-semibold text-ink-soft">Cantidad</span>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setCustomQty((qty) => Math.max(1, qty - 1))}
                     aria-label="Quitar una unidad"
-                    className="flex h-9 w-9 items-center justify-center rounded bg-slate-200 text-slate-600 hover:bg-slate-300"
+                    className="flex h-9 w-9 items-center justify-center rounded bg-line text-ink-soft hover:bg-line"
                   >
                     <Minus className="h-4 w-4" />
                   </button>
-                  <span className="w-7 text-center font-bold text-slate-800">{customQty}</span>
+                  <span className="w-7 text-center font-bold text-ink">{customQty}</span>
                   <button
                     type="button"
                     onClick={() => setCustomQty((qty) => Math.min(customMaxQty, qty + 1))}
@@ -1558,11 +1558,11 @@ export function DiningRoom({
               </div>
             </div>
 
-            <div className="flex gap-3 border-t border-slate-100 bg-slate-50 p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] sm:pb-4">
+            <div className="flex gap-3 border-t border-line-soft bg-canvas-deep p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1rem)] sm:pb-4">
               <button
                 type="button"
                 onClick={() => setCustomizingItem(null)}
-                className="flex-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-100"
+                className="flex-1 rounded-lg border border-line bg-surface py-2.5 text-sm font-medium text-ink-soft hover:bg-canvas-deep"
               >
                 Cancelar
               </button>

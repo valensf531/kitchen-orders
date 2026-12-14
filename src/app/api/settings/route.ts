@@ -32,6 +32,8 @@ export async function GET() {
     return NextResponse.json({
       restaurantId: access.restaurantId,
       isAdmin: access.isAdmin,
+      /* Estado del módulo de reservas para que la UI lo muestre u oculte. */
+      reservationsEnabled: branding?.reservationsEnabled ?? true,
       /* URL pública real del contenedor (runtime), para generar QR correctos. */
       publicBaseUrl:
         process.env.NEXT_PUBLIC_BASE_URL || process.env.BETTER_AUTH_URL || '',
@@ -45,6 +47,7 @@ export async function GET() {
         timezone: DEFAULT_TIMEZONE,
         currencyCode: DEFAULT_CURRENCY_CODE,
         currencySymbol: DEFAULT_CURRENCY_SYMBOL,
+        reservationsEnabled: true,
         updatedAt: null,
       },
     });
@@ -150,6 +153,17 @@ export async function PUT(request: NextRequest) {
       return NextResponse.json({ error: fieldError }, { status: 400 });
     }
 
+    let reservationsEnabled = existing?.reservationsEnabled ?? true;
+    if (body.reservationsEnabled !== undefined) {
+      if (typeof body.reservationsEnabled !== 'boolean') {
+        return NextResponse.json(
+          { error: 'Estado del módulo de reservas inválido' },
+          { status: 400 },
+        );
+      }
+      reservationsEnabled = body.reservationsEnabled;
+    }
+
     const branding = await brandingStore.upsert(admin.restaurantId, {
       name,
       logoUrl,
@@ -159,6 +173,7 @@ export async function PUT(request: NextRequest) {
       timezone,
       currencyCode,
       currencySymbol,
+      reservationsEnabled,
     });
     if (existing?.logoUrl && existing.logoUrl !== logoUrl) {
       await deleteStoredImage(existing.logoUrl);

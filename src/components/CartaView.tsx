@@ -256,7 +256,7 @@ export function CartaView() {
         <div className="max-w-4xl mx-auto px-4 py-8 text-center">
           {branding.logoUrl ? (
             // eslint-disable-next-line @next/next/no-img-element -- logo del restaurante (data URL); next/image no aplica.
-            <img src={branding.logoUrl} alt={branding.name || 'Logo'} className="w-16 h-16 rounded-xl object-contain bg-white mx-auto" />
+            <img src={branding.logoUrl} alt={branding.name || 'Logo'} className="w-16 h-16 rounded-xl object-contain bg-surface mx-auto" />
           ) : (
           <UtensilsCrossed className="w-8 h-8 mx-auto" aria-hidden="true" />
           )}
@@ -434,7 +434,7 @@ export function CartaView() {
 
       {detailItem && (
         <div
-          className="fixed inset-0 z-50 bg-black/40 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-overlay flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={() => setDetailItem(null)}
           role="presentation"
         >

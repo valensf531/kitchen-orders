@@ -4,6 +4,8 @@ import { tableStore } from '@/lib/table-store';
 import { orderStore } from '@/lib/store';
 import { requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
+import { logError } from '@/lib/log';
+import { parseZoneName } from '@/lib/validation';
 
 export async function PUT(
   request: NextRequest,
@@ -17,19 +19,22 @@ export async function PUT(
     const userId = admin.restaurantId;
 
     const { id } = await params;
-    const body = await request.json();
+    const body = await request.json().catch(() => null);
+    const parsed = parseZoneName(body);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
 
-    if (!body.name || typeof body.name !== 'string') {
+    const slug = toZoneSlug(parsed.value);
+    if (!slug) {
       return NextResponse.json(
-        { error: 'Missing required field: name' },
-        { status: 400 }
+        { error: 'El nombre de la zona no genera un identificador válido' },
+        { status: 400 },
       );
     }
 
-    const slug = toZoneSlug(body.name);
-
     const zone = await zoneStore.update(id, userId, {
-      name: body.name,
+      name: parsed.value,
       slug,
     });
 
@@ -41,13 +46,18 @@ export async function PUT(
 
     return NextResponse.json({ zone });
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Ya existe')) {
-      return NextResponse.json({ error: error.message }, { status: 409 });
+    if (
+      error instanceof Error &&
+      (error.message.includes('Ya existe') ||
+        (error as { code?: string }).code === '23505')
+    ) {
+      return NextResponse.json(
+        { error: 'Ya existe una zona con ese nombre' },
+        { status: 409 },
+      );
     }
-    return NextResponse.json(
-      { error: 'Failed to update zone' },
-      { status: 500 }
-    );
+    logError('zones/[id].PUT', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -94,10 +104,8 @@ export async function DELETE(
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ success: true, tablesDeleted: result.tablesDeleted });
-  } catch {
-    return NextResponse.json(
-      { error: 'Failed to delete zone' },
-      { status: 500 }
-    );
+  } catch (error) {
+    logError('zones/[id].DELETE', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

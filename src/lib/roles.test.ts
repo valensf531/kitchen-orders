@@ -23,13 +23,17 @@ describe('resolveRole', () => {
     });
   });
 
-  it('rol kitchen sin vínculo no otorga cocina (cae a admin)', () => {
-    expect(resolveRole({ id: 'x', role: 'kitchen', ownerId: null }).role).toBe('admin');
+  it('rol kitchen sin vínculo no otorga admin (falla cerrado)', () => {
+    expect(resolveRole({ id: 'x', role: 'kitchen', ownerId: null })).toEqual({
+      role: 'kitchen',
+      ownerId: null,
+    });
   });
 
-  it('rol legacy/null cae a admin del propio restaurante', () => {
-    expect(resolveRole({ id: 'c' }).role).toBe('admin');
-    expect(resolveRole(null).role).toBe('admin');
+  it('rol legacy/null cae a staff, nunca a admin', () => {
+    expect(resolveRole({ id: 'c' }).role).toBe('staff');
+    expect(resolveRole(null).role).toBe('staff');
+    expect(resolveRole({ id: 'd', role: 'desconocido' }).role).toBe('staff');
   });
 });
 

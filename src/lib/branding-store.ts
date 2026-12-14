@@ -1,6 +1,5 @@
 import { getSql } from '@/lib/db';
 import {
-  DEFAULT_MENU_THEME,
   normalizeMenuTheme,
   type CustomMenuTheme,
   type MenuTheme,
@@ -17,15 +16,9 @@ export interface Branding {
   timezone: string;
   currencyCode: string;
   currencySymbol: string;
+  /* Módulo de reservas activo para este restaurante. */
+  reservationsEnabled: boolean;
   updatedAt: string;
-}
-
-/* Marca pública de la instancia: lo único que puede ver alguien antes de
-   iniciar sesión (login, PWA y favicon). No expone datos del restaurante. */
-export interface InstanceBranding {
-  name: string;
-  logoUrl: string | null;
-  themePrimary: string;
 }
 
 export const MAX_BRANDING_NAME = 80;
@@ -51,6 +44,7 @@ type BrandingRow = {
   timezone: string | null;
   currency_code: string | null;
   currency_symbol: string | null;
+  reservations_enabled: boolean | null;
   updated_at: string;
 };
 
@@ -70,6 +64,11 @@ export function validateBranding(input: { name?: unknown; logoUrl?: unknown }): 
       )
     ) {
       return 'El logo debe ser una imagen';
+    }
+    /* Un SVG puede ejecutar scripts si se abre directamente: solo se
+       aceptan imágenes raster (PNG/JPEG/WebP/GIF) como data URL. */
+    if (logoUrl.startsWith('data:image/svg')) {
+      return 'El logo debe ser PNG, JPG, WebP o GIF (no SVG)';
     }
     if (logoUrl.startsWith('data:image/') && logoUrl.length > MAX_LOGO_CHARS) {
       return 'El logo es demasiado grande (máx. ~500KB)';
@@ -108,55 +107,20 @@ function mapRow(row: BrandingRow): Branding {
     timezone: row.timezone || 'America/Argentina/Buenos_Aires',
     currencyCode: row.currency_code || 'ARS',
     currencySymbol: row.currency_symbol || '$',
+    reservationsEnabled: row.reservations_enabled !== false,
     updatedAt: row.updated_at,
   };
 }
 
 class BrandingStore {
-  private settingsColumnsReady: Promise<void> | null = null;
-
-  /* Compatibilidad con bases anteriores: preferir `npm run migrate`.
-     Desactivable con SKIP_AUTO_SCHEMA=1. Cacheado por proceso. */
-  private async ensureSettingsColumns() {
-    if (process.env.SKIP_AUTO_SCHEMA === '1') return;
-    if (!this.settingsColumnsReady) {
-      this.settingsColumnsReady = (async () => {
-        const sql = getSql();
-        await sql`
-          ALTER TABLE restaurant_settings
-            ADD COLUMN IF NOT EXISTS menu_style TEXT NOT NULL DEFAULT 'photos',
-            ADD COLUMN IF NOT EXISTS theme_primary TEXT NOT NULL DEFAULT '#0f766e',
-            ADD COLUMN IF NOT EXISTS theme_accent TEXT NOT NULL DEFAULT '#f59e0b',
-            ADD COLUMN IF NOT EXISTS theme_background TEXT NOT NULL DEFAULT '#fffbf7',
-            ADD COLUMN IF NOT EXISTS theme_surface TEXT NOT NULL DEFAULT '#ffffff',
-            ADD COLUMN IF NOT EXISTS theme_text TEXT NOT NULL DEFAULT '#1c1917',
-            ADD COLUMN IF NOT EXISTS custom_theme_name TEXT NOT NULL DEFAULT '',
-            ADD COLUMN IF NOT EXISTS custom_theme_primary TEXT NOT NULL DEFAULT '#0f766e',
-            ADD COLUMN IF NOT EXISTS custom_theme_accent TEXT NOT NULL DEFAULT '#f59e0b',
-            ADD COLUMN IF NOT EXISTS custom_theme_background TEXT NOT NULL DEFAULT '#fffbf7',
-            ADD COLUMN IF NOT EXISTS custom_theme_surface TEXT NOT NULL DEFAULT '#ffffff',
-            ADD COLUMN IF NOT EXISTS custom_theme_text TEXT NOT NULL DEFAULT '#1c1917',
-            ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'America/Argentina/Buenos_Aires',
-            ADD COLUMN IF NOT EXISTS currency_code TEXT NOT NULL DEFAULT 'ARS',
-            ADD COLUMN IF NOT EXISTS currency_symbol TEXT NOT NULL DEFAULT '$'
-        `;
-      })().catch((error) => {
-        this.settingsColumnsReady = null;
-        throw error;
-      });
-    }
-    await this.settingsColumnsReady;
-  }
-
   async getByUserId(userId: string): Promise<Branding | null> {
     const sql = getSql();
-    await this.ensureSettingsColumns();
     const rows = await sql`
       SELECT user_id, name, logo_url, menu_style,
              theme_primary, theme_accent, theme_background, theme_surface, theme_text,
              custom_theme_name, custom_theme_primary, custom_theme_accent,
              custom_theme_background, custom_theme_surface, custom_theme_text,
-             timezone, currency_code, currency_symbol,
+             timezone, currency_code, currency_symbol, reservations_enabled,
              updated_at
       FROM restaurant_settings WHERE user_id = ${userId} LIMIT 1
     `;
@@ -164,30 +128,15 @@ class BrandingStore {
     return mapRow(rows[0] as BrandingRow);
   }
 
-  /* En este modelo hay una instancia por restaurante: la primera fila de
-     configuración es la marca del local. */
-  async getInstanceBranding(): Promise<InstanceBranding | null> {
-    const sql = getSql();
-    await this.ensureSettingsColumns();
-    const rows = await sql`
-      SELECT name, logo_url, theme_primary
-      FROM restaurant_settings
-      ORDER BY created_at ASC
-      LIMIT 1
-    `;
-    if (rows.length === 0) return null;
-    const row = rows[0] as {
-      name: string | null;
-      logo_url: string | null;
-      theme_primary: string | null;
-    };
-    return {
-      name: row.name ?? '',
-      logoUrl: row.logo_url ?? null,
-      themePrimary: row.theme_primary || DEFAULT_MENU_THEME.primary,
-    };
+  /* ¿El restaurante tiene el módulo de reservas activo? Sin configuración
+     guardada se asume activo (default del producto). */
+  async isReservationsEnabled(userId: string): Promise<boolean> {
+    const branding = await this.getByUserId(userId);
+    return branding ? branding.reservationsEnabled : true;
   }
 
+  /* En este modelo hay una instancia por restaurante: la primera fila de
+     configuración es la marca del local. */
   async upsert(
     userId: string,
     input: {
@@ -199,10 +148,10 @@ class BrandingStore {
       timezone: string;
       currencyCode: string;
       currencySymbol: string;
+      reservationsEnabled: boolean;
     },
   ): Promise<Branding> {
     const sql = getSql();
-    await this.ensureSettingsColumns();
     const now = new Date().toISOString();
     const customTheme = input.customTheme?.theme;
     await sql`
@@ -211,7 +160,7 @@ class BrandingStore {
         theme_primary, theme_accent, theme_background, theme_surface, theme_text,
         custom_theme_name, custom_theme_primary, custom_theme_accent,
         custom_theme_background, custom_theme_surface, custom_theme_text,
-        timezone, currency_code, currency_symbol,
+        timezone, currency_code, currency_symbol, reservations_enabled,
         created_at, updated_at
       )
       VALUES (
@@ -225,6 +174,7 @@ class BrandingStore {
         ${customTheme?.surface ?? input.theme.surface},
         ${customTheme?.text ?? input.theme.text},
         ${input.timezone}, ${input.currencyCode}, ${input.currencySymbol},
+        ${input.reservationsEnabled},
         ${now}, ${now}
       )
       ON CONFLICT (user_id)
@@ -246,6 +196,7 @@ class BrandingStore {
         timezone = EXCLUDED.timezone,
         currency_code = EXCLUDED.currency_code,
         currency_symbol = EXCLUDED.currency_symbol,
+        reservations_enabled = EXCLUDED.reservations_enabled,
         updated_at = EXCLUDED.updated_at
     `;
     return {
@@ -258,6 +209,7 @@ class BrandingStore {
       timezone: input.timezone,
       currencyCode: input.currencyCode,
       currencySymbol: input.currencySymbol,
+      reservationsEnabled: input.reservationsEnabled,
       updatedAt: now,
     };
   }

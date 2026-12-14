@@ -11,6 +11,8 @@ import { cashSessionStore } from '@/lib/cash-session-store';
 import { isPaymentMethod } from '@/lib/payments';
 import { paymentStore, PaymentError } from '@/lib/payment-store';
 import { signTableToken } from '@/lib/table-token';
+import { logError } from '@/lib/log';
+import { parseTableUpdateInput } from '@/lib/validation';
 
 function isDuplicateTableNumber(error: unknown): boolean {
   return (
@@ -53,11 +55,8 @@ export async function GET(
       },
     });
   } catch (error) {
-    console.error('Failed to fetch table:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch table' },
-      { status: 500 }
-    );
+    logError('tables/[id].GET', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -73,8 +72,14 @@ export async function PATCH(
     const userId = access.restaurantId;
 
     const { id } = await params;
-    const body = await request.json();
-    const { number, status, position, shape, seats, itemDelivered, closeAccount } = body;
+    const raw = await request.json().catch(() => null);
+    const parsed = parseTableUpdateInput(raw);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
+    }
+    const body = raw as Record<string, unknown>;
+    const { number, position, shape, seats } = parsed.value;
+    const { status, itemDelivered, closeAccount } = body;
 
     /* Cambio estructural (número, forma, lugares, posición): solo admin.
        Cambio operativo (estado, cierre de cuenta): vendedor y admin.
@@ -186,7 +191,6 @@ export async function PATCH(
     if (position !== undefined) updateData.position = position;
     if (shape !== undefined) updateData.shape = shape;
     if (seats !== undefined) updateData.seats = seats;
-    
     const table = await tableStore.update(userId, id, updateData);
     
     if (!table) {
@@ -200,7 +204,7 @@ export async function PATCH(
 
     return NextResponse.json({ table });
   } catch (error) {
-    console.error('Failed to update table:', error);
+    logError('tables/[id].PATCH', error);
     if (isDuplicateTableNumber(error)) {
       return NextResponse.json(
         { error: 'Ya existe una mesa con ese número en el local' },
@@ -208,7 +212,7 @@ export async function PATCH(
       );
     }
     return NextResponse.json(
-      { error: 'Failed to update table' },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }
@@ -256,9 +260,9 @@ export async function DELETE(
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('Failed to delete table:', error);
+    logError('tables/[id].DELETE', error);
     return NextResponse.json(
-      { error: 'Failed to delete table' },
+      { error: 'Internal server error' },
       { status: 500 }
     );
   }

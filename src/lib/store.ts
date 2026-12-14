@@ -88,76 +88,8 @@ export function buildOrderId(): string {
 }
 
 class OrderStore {
-  private orderSchemaReady: Promise<void> | null = null;
-
-  /* Compatibilidad: los despliegues nuevos deben correr `npm run migrate`
-     (src/lib/schema.sql). Este ensure queda como red para BBDD antiguas y se
-     puede desactivar con SKIP_AUTO_SCHEMA=1. Cacheado por proceso. */
-  async ensureSchema() {
-    if (process.env.SKIP_AUTO_SCHEMA === '1') return;
-    if (!this.orderSchemaReady) {
-      this.orderSchemaReady = (async () => {
-        const sql = getSql();
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP WITH TIME ZONE`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS created_by_name TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS started_by_name TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS finished_by TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS finished_by_name TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS canceled_at TIMESTAMP WITH TIME ZONE`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS canceled_by TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS canceled_by_name TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cancel_reason TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS table_id VARCHAR(50)`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS display_number INTEGER`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS client_order_id VARCHAR(100)`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20)`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_by_name TEXT`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS cash_session_id VARCHAR(50)`;
-        await sql`ALTER TABLE orders ADD COLUMN IF NOT EXISTS paid_amount NUMERIC(10, 2) NOT NULL DEFAULT 0`;
-        await sql`UPDATE orders SET paid_amount = total WHERE paid_at IS NOT NULL AND paid_amount = 0`;
-        await sql`CREATE SEQUENCE IF NOT EXISTS order_counter_seq AS BIGINT START 1`;
-        await sql`CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC)`;
-        await sql`CREATE INDEX IF NOT EXISTS idx_orders_user_updated ON orders(user_id, updated_at DESC)`;
-        await sql`CREATE INDEX IF NOT EXISTS idx_orders_user_paid ON orders(user_id, paid_at)`;
-        await sql`CREATE INDEX IF NOT EXISTS idx_orders_table_id ON orders(table_id)`;
-        await sql`CREATE INDEX IF NOT EXISTS idx_orders_cash_session ON orders(cash_session_id)`;
-        await sql`
-          UPDATE orders o
-          SET table_id = t.id
-          FROM tables t
-          WHERE o.table_id IS NULL
-            AND o.table_number IS NOT NULL
-            AND t.number = o.table_number
-            AND t.zone = o.zone
-            AND t.user_id = o.user_id
-        `;
-        await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_user_client ON orders(user_id, client_order_id) WHERE client_order_id IS NOT NULL`;
-        await sql`
-          UPDATE orders o
-          SET display_number = numbered.new_number
-          FROM (
-            SELECT id, nextval('order_counter_seq') AS new_number
-            FROM orders
-            WHERE display_number IS NULL
-            ORDER BY created_at, id
-          ) numbered
-          WHERE o.id = numbered.id AND o.display_number IS NULL
-        `;
-        await sql`CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_display_number ON orders(display_number) WHERE display_number IS NOT NULL`;
-      })().catch((error) => {
-        this.orderSchemaReady = null;
-        throw error;
-      });
-    }
-    await this.orderSchemaReady;
-  }
-
   async create(input: CreateOrderInput, db?: Sql): Promise<Order> {
     const sql = db ?? getSql();
-    await this.ensureSchema();
 
     const now = new Date().toISOString();
     const numberRows = await sql`SELECT nextval('order_counter_seq')::int AS display_number`;
@@ -213,7 +145,6 @@ class OrderStore {
 
   async getByClientOrderId(userId: string, clientOrderId: string): Promise<Order | undefined> {
     const sql = getSql();
-    await this.ensureSchema();
     const rows = await sql`
       SELECT * FROM orders
       WHERE user_id = ${userId} AND client_order_id = ${clientOrderId}
@@ -227,7 +158,6 @@ class OrderStore {
      para no arrastrar todo el histórico en cada polling de cocina/caja. */
   async getAll(userId: string, options: { activeOnly?: boolean } = {}): Promise<Order[]> {
     const sql = getSql();
-    await this.ensureSchema();
     if (!userId) throw new Error('userId is required');
 
     let rows;    if (options.activeOnly) {
@@ -258,7 +188,6 @@ class OrderStore {
     byName: Map<string, number>;
   }> {
     const sql = getSql();
-    await this.ensureSchema();
 
     const [idRows, nameRows] = await Promise.all([
       sql`
@@ -301,7 +230,6 @@ class OrderStore {
   /* Versión de las órdenes (count + último update) para ETag/304 del polling. */
   async getVersion(userId: string): Promise<string> {
     const sql = getSql();
-    await this.ensureSchema();
     const rows = await sql`
       SELECT count(*)::int AS count, COALESCE(max(updated_at)::text, '') AS last
       FROM orders WHERE user_id = ${userId}
@@ -312,7 +240,6 @@ class OrderStore {
 
   async getById(id: string, userId?: string): Promise<Order | undefined> {
     const sql = getSql();
-    await this.ensureSchema();
 
     const rows =
       userId !== undefined
@@ -333,11 +260,26 @@ class OrderStore {
     userId?: string,
     actor?: { id: string; name: string | null },
     reason?: string,
+    db?: Sql,
   ): Promise<Order | undefined> {
-    const sql = getSql();
-    await this.ensureSchema();
+    const sql = db ?? getSql();
 
-    const order = await this.getById(id, userId);
+    /* Dentro de una transacción bloqueamos la fila: evita cancelar dos veces
+       y reponer stock duplicado con requests concurrentes. */
+    let order: Order | undefined;
+    if (db) {
+      const locked =
+        userId !== undefined
+          ? await sql`
+            SELECT * FROM orders WHERE id = ${id} AND user_id = ${userId} FOR UPDATE
+          `
+          : await sql`
+            SELECT * FROM orders WHERE id = ${id} FOR UPDATE
+          `;
+      order = locked.length > 0 ? mapRowToOrder(locked[0] as OrderRow) : undefined;
+    } else {
+      order = await this.getById(id, userId);
+    }
     if (!order) return undefined;
 
     const now = new Date().toISOString();
@@ -427,7 +369,6 @@ class OrderStore {
     },
   ): Promise<Order | undefined> {
     const sql = getSql();
-    await this.ensureSchema();
     const now = new Date().toISOString();
     const rows = await sql`
       UPDATE orders
@@ -453,7 +394,6 @@ class OrderStore {
     userId?: string,
   ): Promise<Order | undefined> {
     const sql = getSql();
-    await this.ensureSchema();
 
     const order = await this.getById(id, userId);
     if (!order || !order.items[itemIndex]) return undefined;
@@ -498,7 +438,6 @@ class OrderStore {
     | { ok: false; error: string; status: number }
   > {
     const sql = db ?? getSql();
-    await this.ensureSchema();
 
     const rows = await sql`
       SELECT * FROM orders
@@ -590,7 +529,6 @@ class OrderStore {
     } = {},
   ): Promise<number> {
     const sql = getSql();
-    await this.ensureSchema();
     const now = new Date().toISOString();
     const paymentMethod = options.paymentMethod ?? null;
     const paidBy = options.paidBy ?? null;
@@ -644,7 +582,6 @@ class OrderStore {
     table: { id?: string; number: number; zone?: string | null },
   ): Promise<boolean> {
     const sql = getSql();
-    await this.ensureSchema();
 
     if (table.id) {
       const targetZone = table.zone ?? null;

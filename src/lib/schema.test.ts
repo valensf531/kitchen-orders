@@ -13,10 +13,14 @@ const EXPECTED_TABLES = [
   'order_payment_items',
   'order_payments',
   'orders',
+  'rateLimit',
+  'rate_limits',
+  'reservations',
   'restaurant_settings',
   'session',
   'tables',
   'user',
+  'user_preferences',
   'verification',
   'zones',
 ];
@@ -71,8 +75,7 @@ describe('schema.sql', () => {
 
       expect(await tableNames(db)).toEqual(EXPECTED_TABLES);
 
-      const orderColumns = await columnNames(db, 'orders');
-      expect(orderColumns).toEqual(
+      const orderColumns = await columnNames(db, 'orders');      expect(orderColumns).toEqual(
         expect.arrayContaining([
           'id',
           'user_id',
@@ -97,7 +100,12 @@ describe('schema.sql', () => {
 
       const settingsColumns = await columnNames(db, 'restaurant_settings');
       expect(settingsColumns).toEqual(
-        expect.arrayContaining(['timezone', 'currency_code', 'currency_symbol']),
+        expect.arrayContaining([
+          'timezone',
+          'currency_code',
+          'currency_symbol',
+          'reservations_enabled',
+        ]),
       );
 
       const menuItemColumns = await columnNames(db, 'menu_items');
@@ -107,6 +115,38 @@ describe('schema.sql', () => {
 
       const userColumns = await columnNames(db, 'user');
       expect(userColumns).toEqual(expect.arrayContaining(['id', 'email', 'role', 'ownerId']));
+
+      const preferenceColumns = await columnNames(db, 'user_preferences');
+      expect(preferenceColumns).toEqual(
+        expect.arrayContaining([
+          'user_id',
+          'sound_enabled',
+          'sound_tone',
+          'theme',
+          'language',
+        ]),
+      );
+
+      const reservationColumns = await columnNames(db, 'reservations');
+      expect(reservationColumns).toEqual(
+        expect.arrayContaining([
+          'id',
+          'user_id',
+          'customer_name',
+          'customer_phone',
+          'party_size',
+          'reservation_date',
+          'reservation_time',
+          'duration_minutes',
+          'table_id',
+          'table_number',
+          'zone',
+          'status',
+          'notes',
+          'created_by',
+          'updated_by',
+        ]),
+      );
 
       // Debe poder crear el dueño con el mismo SQL que scripts/create-owner.mjs.
       await db.query(

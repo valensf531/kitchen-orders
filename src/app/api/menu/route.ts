@@ -4,6 +4,7 @@ import { requireAccess } from '@/lib/access';
 import { brandingStore } from '@/lib/branding-store';
 import { DEFAULT_TIMEZONE } from '@/lib/locale';
 import { isWithinSchedule } from '@/lib/menu-schedule';
+import { logError } from '@/lib/log';
 
 export async function GET() {
   try {
@@ -39,7 +40,8 @@ export async function GET() {
     });
 
     return NextResponse.json({ categories, items: itemsWithAvailability, tags });
-  } catch {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  } catch (error) {
+    logError('menu.GET', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

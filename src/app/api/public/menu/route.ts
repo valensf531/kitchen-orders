@@ -10,7 +10,7 @@ import { resolvePublicTable } from '@/lib/public-table';
 import { withTransaction } from '@/lib/db';
 import { orderStore } from '@/lib/store';
 import { resolveOrderItems } from '@/lib/pricing';
-import { checkRateLimit } from '@/lib/rate-limit';
+import { checkRateLimitDb } from '@/lib/rate-limit';
 import { publicMenuTag, revalidatePublicMenu } from '@/lib/menu-cache';
 import { revalidateStats } from '@/lib/stats-cache';
 import { verifyTableToken } from '@/lib/table-token';
@@ -18,10 +18,7 @@ import { logError } from '@/lib/log';
 import { DEFAULT_TIMEZONE } from '@/lib/locale';
 import { isWithinSchedule } from '@/lib/menu-schedule';
 import { normalizeVendorCredit } from '@/lib/vendor-credit';
-
-function restaurantId(request: NextRequest) {
-  return new URL(request.url).searchParams.get('restaurant');
-}
+import { resolvePublicRestaurantId } from '@/lib/instance';
 
 /* Armado del payload del menú público con caché y tag de invalidación. */
 const loadPublicMenu = (userId: string) =>
@@ -108,12 +105,14 @@ const loadPublicMenu = (userId: string) =>
   )();
 
 export async function GET(request: NextRequest) {
-  const userId = restaurantId(request) || (await menuStore.getPublicRestaurantId());
-  if (!userId) {
-    return NextResponse.json({ error: 'Todavía no hay un menú público configurado' }, { status: 404 });
+  const resolved = await resolvePublicRestaurantId(
+    new URL(request.url).searchParams.get('restaurant'),
+  );
+  if (!resolved.ok) {
+    return NextResponse.json({ error: resolved.error }, { status: resolved.status });
   }
   try {
-    return NextResponse.json(await loadPublicMenu(userId));
+    return NextResponse.json(await loadPublicMenu(resolved.restaurantId));
   } catch (error) {
     logError('public-menu.GET', error);
     return NextResponse.json({ error: 'No se pudo cargar el menú' }, { status: 500 });
@@ -122,23 +121,38 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const userId = body.restaurantId;
+    const body = await request.json().catch(() => null);
+    if (!body || typeof body !== 'object') {
+      return NextResponse.json({ error: 'Pedido inválido' }, { status: 400 });
+    }
+    const resolvedRestaurant = await resolvePublicRestaurantId(
+      typeof body.restaurantId === 'string' ? body.restaurantId : null,
+    );
+    if (!resolvedRestaurant.ok) {
+      return NextResponse.json(
+        { error: resolvedRestaurant.error },
+        { status: resolvedRestaurant.status },
+      );
+    }
+    const userId = resolvedRestaurant.restaurantId;
     const tableNumber = Number(body.tableNumber);
     if (
-      !userId ||
       !Number.isInteger(tableNumber) ||
       tableNumber <= 0 ||
       !Array.isArray(body.items) ||
       body.items.length === 0
     ) {
-      return NextResponse.json({ error: 'Restaurante, mesa e items son obligatorios' }, { status: 400 });
+      return NextResponse.json({ error: 'Mesa e items son obligatorios' }, { status: 400 });
     }
 
     /* Límite por IP + mesa para frenar spam de pedidos. */
     const ip =
       request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'local';
-    const limit = checkRateLimit(`public-order:${ip}:${userId}:${tableNumber}`, 10, 60_000);
+    const limit = await checkRateLimitDb(
+      `public-order:${ip}:${userId}:${tableNumber}`,
+      10,
+      60_000,
+    );
     if (!limit.allowed) {
       return NextResponse.json(
         { error: 'Demasiados pedidos seguidos. Esperá un momento e intentá de nuevo.' },

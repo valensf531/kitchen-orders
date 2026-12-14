@@ -6,6 +6,7 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHmac, randomUUID } from 'node:crypto';
 import pg from 'pg';
+import { sslFor } from './db-ssl.mjs';
 import { hashPassword } from 'better-auth/crypto';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -39,13 +40,6 @@ if (!secret) {
   process.exit(1);
 }
 
-function sslFor(url) {
-  if (/[?&]sslmode=(disable|allow|prefer)\b/i.test(url)) return undefined;
-  if (/[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(url) || url.includes('neon.tech')) {
-    return { rejectUnauthorized: false };
-  }
-  return undefined;
-}
 
 const id = () => randomUUID().replace(/-/g, '');
 const now = new Date().toISOString();
@@ -75,9 +69,32 @@ await client.connect();
 try {
   await client.query('BEGIN');
 
-  /* Idempotente: limpia solo los datos del restaurante E2E. */
+  /* Idempotente: limpia solo los datos del restaurante E2E, incluyendo
+     cuentas viejas con el mismo email (los ids cambian en cada seed). */
+  const previous = await client.query(
+    `SELECT id FROM "user" WHERE lower(email) = ANY($1)`,
+    [[ownerEmail, kitchenEmail]],
+  );
+  const seededUserIds = [
+    ...new Set([
+      ownerId,
+      kitchenId,
+      ...previous.rows.map((row) => row.id),
+    ]),
+  ];
+
+  /* Pagos y sesiones de caja: se limpian para que los totales del E2E no
+     arrastren corridas anteriores (order_payments no tiene FK a orders). */
+  await client.query(
+    `DELETE FROM order_payment_items
+     WHERE order_id IN (SELECT id FROM orders WHERE user_id = ANY($1))`,
+    [seededUserIds],
+  );
+  await client.query('DELETE FROM order_payments WHERE user_id = ANY($1)', [seededUserIds]);
+
   for (const table of [
     'orders',
+    'reservations',
     'cash_sessions',
     'tables',
     'zones',
@@ -85,15 +102,23 @@ try {
     'menu_categories',
     'menu_tags',
     'restaurant_settings',
+    'user_preferences',
   ]) {
-    await client.query(`DELETE FROM ${table} WHERE user_id = $1`, [ownerId]);
+    await client.query(`DELETE FROM ${table} WHERE user_id = ANY($1)`, [seededUserIds]);
   }
-  await client.query('DELETE FROM session WHERE "userId" = ANY($1)', [[ownerId, kitchenId]]);
-  await client.query('DELETE FROM account WHERE "userId" = ANY($1)', [[ownerId, kitchenId]]);
+  await client.query('DELETE FROM session WHERE "userId" = ANY($1)', [seededUserIds]);
+  await client.query('DELETE FROM account WHERE "userId" = ANY($1)', [seededUserIds]);
   await client.query('DELETE FROM "user" WHERE id = ANY($1) OR lower(email) = ANY($2)', [
-    [ownerId, kitchenId],
+    seededUserIds,
     [ownerEmail, kitchenEmail],
   ]);
+  /* Filas huérfanas de seeds anteriores (usuarios ya borrados). */
+  await client.query(
+    'DELETE FROM restaurant_settings WHERE user_id NOT IN (SELECT id FROM "user")',
+  );
+  await client.query(
+    'DELETE FROM user_preferences WHERE user_id NOT IN (SELECT id FROM "user")',
+  );
 
   const ownerHash = await hashPassword(ownerPassword);
   const kitchenHash = await hashPassword(kitchenPassword);

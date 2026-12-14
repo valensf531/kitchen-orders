@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { menuStore } from '@/lib/menu-store';
 import { requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
+import { logError } from '@/lib/log';
+import { readTrimmedString } from '@/lib/validation';
 
 export async function PUT(
   request: NextRequest,
@@ -15,15 +17,22 @@ export async function PUT(
     const userId = admin.restaurantId;
 
     const { id } = await params;
-    const body = await request.json();
-    
-    if (!body.name || typeof body.name !== 'string') {
-      return NextResponse.json({ error: 'Missing required field: name' }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const name = readTrimmedString(
+      (body as Record<string, unknown> | null)?.name,
+      { min: 1, max: 100 },
+    );
+    if (!name) {
+      return NextResponse.json(
+        { error: 'El nombre de la categoría es obligatorio (máx. 100)' },
+        { status: 400 },
+      );
     }
 
-    const kind = body.kind === undefined ? undefined : body.kind === 'drink' ? 'drink' : 'food';
+    const rawKind = (body as Record<string, unknown>).kind;
+    const kind = rawKind === undefined ? undefined : rawKind === 'drink' ? 'drink' : 'food';
 
-    const category = await menuStore.updateCategory(id, userId, body.name, kind);
+    const category = await menuStore.updateCategory(id, userId, name, kind);
 
     if (!category) {
       return NextResponse.json({ error: 'Category not found' }, { status: 404 });
@@ -32,8 +41,9 @@ export async function PUT(
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ category });
-  } catch {
-    return NextResponse.json({ error: 'Failed to update category' }, { status: 500 });
+  } catch (error) {
+    logError('menu/categories/[id].PUT', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -57,7 +67,8 @@ export async function DELETE(
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ success: true });
-  } catch {
-    return NextResponse.json({ error: 'Failed to delete category' }, { status: 500 });
+  } catch (error) {
+    logError('menu/categories/[id].DELETE', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

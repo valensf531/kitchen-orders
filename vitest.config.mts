@@ -10,5 +10,9 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    /* PGlite y los tests de esquema son más lentos que la lógica pura:
+       el default de 5s provoca timeouts falsos en CI/local. */
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
   },
 });

@@ -63,7 +63,7 @@ export function NotificationManager({ orders }: NotificationManagerProps) {
         className="rounded-2xl border border-rose-500/50 bg-gradient-to-br from-rose-600 to-rose-700 p-4 text-white shadow-2xl shadow-rose-500/30 backdrop-blur-sm"
       >
         <div className="flex items-start gap-3">
-          <div className="flex h-10 w-10 flex-shrink-0 animate-pulse items-center justify-center rounded-lg bg-white/20">
+          <div className="flex h-10 w-10 flex-shrink-0 animate-pulse items-center justify-center rounded-lg bg-surface/20">
             <AlertTriangle className="h-5 w-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
@@ -84,7 +84,7 @@ export function NotificationManager({ orders }: NotificationManagerProps) {
               })
             }
             aria-label="Cerrar notificación"
-            className="rounded-lg p-1.5 transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
+            className="rounded-lg p-1.5 transition-colors hover:bg-surface/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/50"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -94,7 +94,7 @@ export function NotificationManager({ orders }: NotificationManagerProps) {
           {visibleOverdue.slice(0, 2).map((order) => (
             <div
               key={order.id}
-              className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/10 p-2.5 backdrop-blur-sm"
+              className="flex items-center gap-2 rounded-lg border border-white/10 bg-surface/10 p-2.5 backdrop-blur-sm"
             >
               <Clock className="h-4 w-4 text-rose-200" aria-hidden="true" />
               <div className="min-w-0 flex-1">

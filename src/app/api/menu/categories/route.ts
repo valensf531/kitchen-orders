@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { menuStore } from '@/lib/menu-store';
 import { requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
+import { logError } from '@/lib/log';
+import { readInteger, readTrimmedString } from '@/lib/validation';
 
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((id) => typeof id === 'string');
@@ -36,8 +38,9 @@ export async function PATCH(request: NextRequest) {
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ categories: updated });
-  } catch {
-    return NextResponse.json({ error: 'Failed to reorder categories' }, { status: 500 });
+  } catch (error) {
+    logError('menu/categories.PATCH', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -49,22 +52,36 @@ export async function POST(request: NextRequest) {
     }
     const userId = admin.restaurantId;
 
-    const body = await request.json();
-    
-    if (!body.name || typeof body.name !== 'string') {
-      return NextResponse.json({ error: 'Missing required field: name' }, { status: 400 });
+    const body = await request.json().catch(() => null);
+    const name = readTrimmedString(
+      (body as Record<string, unknown> | null)?.name,
+      { min: 1, max: 100 },
+    );
+    if (!name) {
+      return NextResponse.json(
+        { error: 'El nombre de la categoría es obligatorio (máx. 100)' },
+        { status: 400 },
+      );
     }
 
     const categories = await menuStore.getCategories(userId);
-    const order = body.order ?? categories.reduce((max, category) => Math.max(max, category.order), -1) + 1;
-    const kind = body.kind === 'drink' ? 'drink' : 'food';
+    const requestedOrder = (body as Record<string, unknown>).order;
+    const order =
+      requestedOrder === undefined
+        ? categories.reduce((max, category) => Math.max(max, category.order), -1) + 1
+        : readInteger(requestedOrder, { min: 0, max: 9999 });
+    if (order === null) {
+      return NextResponse.json({ error: 'El orden de la categoría es inválido' }, { status: 400 });
+    }
+    const kind = (body as Record<string, unknown>).kind === 'drink' ? 'drink' : 'food';
 
-    const category = await menuStore.createCategory(userId, body.name, order, kind);
+    const category = await menuStore.createCategory(userId, name, order, kind);
 
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ category }, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: 'Failed to create category' }, { status: 500 });
+  } catch (error) {
+    logError('menu/categories.POST', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -26,6 +26,7 @@ import {
   partitionOrderItems,
   type KitchenUrgency,
 } from '@/lib/kitchen';
+import { useAccess } from '@/hooks/use-access';
 import { useNow } from '@/hooks/use-now';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -61,8 +62,8 @@ const STATUS_META: Record<
   },
   canceled: {
     label: 'Cancelado',
-    badge: 'bg-slate-100 text-slate-500',
-    bar: 'bg-slate-400',
+    badge: 'bg-canvas-deep text-ink-muted',
+    bar: 'bg-ink-muted',
   },
 };
 
@@ -102,6 +103,10 @@ export const OrderCard = memo(function OrderCard({
 }: OrderCardProps) {
   const isCompleted = order.status === 'finished' || order.status === 'canceled';
   const now = useNow(isCompleted ? 60000 : 1000);
+  const { isKitchen, loaded: accessLoaded } = useAccess();
+  /* La API rechaza cancelaciones de cocina: no mostramos un botón que va a
+     fallar. Hasta que la sesión resuelve, se oculta (secure default). */
+  const canCancel = accessLoaded && !isKitchen;
 
   const [statusBusy, setStatusBusy] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -282,7 +287,7 @@ export const OrderCard = memo(function OrderCard({
             <span className="text-[11px] font-bold uppercase tracking-[0.16em]">
               {isCompleted ? 'Comida' : 'A preparar'}
             </span>
-            <span className="ml-auto rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-bold">
+            <span className="ml-auto rounded-full bg-surface/15 px-2 py-0.5 text-[10px] font-bold">
               {foodItemCount} ítem{foodItemCount === 1 ? '' : 's'}
             </span>
           </header>
@@ -316,14 +321,14 @@ export const OrderCard = memo(function OrderCard({
       )}
 
       {canceledItems.length > 0 && (
-        <div className="mx-4 mt-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+        <div className="mx-4 mt-2 rounded-xl border border-line bg-canvas-deep px-3 py-2">
+          <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-ink-muted">
             <XCircle className="h-3 w-3" aria-hidden="true" />
             Cancelado
           </p>
           <ul className="mt-1 space-y-1">
             {canceledItems.map(({ item, index }) => (
-              <li key={index} className="text-xs leading-snug text-slate-500">
+              <li key={index} className="text-xs leading-snug text-ink-muted">
                 <span className="line-through">
                   {item.quantity}× {item.name}
                 </span>
@@ -351,7 +356,7 @@ export const OrderCard = memo(function OrderCard({
             <span className="text-[10px] font-bold uppercase tracking-wide text-amber-700">
               Bebidas
             </span>
-            <span className="ml-auto rounded-full bg-white/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+            <span className="ml-auto rounded-full bg-surface/70 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
               {deliveredDrinks}/{drinks.length} entregadas
             </span>
           </div>
@@ -379,7 +384,7 @@ export const OrderCard = memo(function OrderCard({
                       className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition-colors ${
                         delivered
                           ? 'border-positive bg-positive text-white'
-                          : 'border-amber-300 bg-white'
+                          : 'border-amber-300 bg-surface'
                       } ${busy ? 'opacity-60' : ''}`}
                     >
                       {busy ? (
@@ -397,7 +402,7 @@ export const OrderCard = memo(function OrderCard({
                         <span className={`truncate ${delivered ? 'line-through' : ''}`}>
                           {item.name}
                         </span>
-                        <span className="ml-auto shrink-0 rounded bg-white/70 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
+                        <span className="ml-auto shrink-0 rounded bg-surface/70 px-1.5 py-0.5 text-[10px] font-bold text-ink-soft">
                           ×{item.quantity}
                         </span>
                       </span>
@@ -469,16 +474,18 @@ export const OrderCard = memo(function OrderCard({
               )}
               Empezar
             </button>
-            <button
-              type="button"
-              onClick={() => setCancelOpen(true)}
-              disabled={statusBusy}
-              aria-label="Cancelar pedido"
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Cancelar</span>
-            </button>
+            {canCancel && (
+              <button
+                type="button"
+                onClick={() => setCancelOpen(true)}
+                disabled={statusBusy}
+                aria-label="Cancelar pedido"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Cancelar</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -497,16 +504,18 @@ export const OrderCard = memo(function OrderCard({
               )}
               Marcar listo
             </button>
-            <button
-              type="button"
-              onClick={() => setCancelOpen(true)}
-              disabled={statusBusy}
-              aria-label="Cancelar pedido"
-              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-              <span className="hidden sm:inline">Cancelar</span>
-            </button>
+            {canCancel && (
+              <button
+                type="button"
+                onClick={() => setCancelOpen(true)}
+                disabled={statusBusy}
+                aria-label="Cancelar pedido"
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 py-2.5 text-sm font-semibold text-ink-soft transition-colors hover:bg-canvas-deep hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400 focus-visible:ring-offset-2 disabled:opacity-60"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Cancelar</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -518,7 +527,7 @@ export const OrderCard = memo(function OrderCard({
         )}
 
         {order.status === 'canceled' && (
-          <div className="flex items-center justify-center gap-2 rounded-xl bg-slate-100 py-2.5 text-sm font-bold text-slate-500">
+          <div className="flex items-center justify-center gap-2 rounded-xl bg-canvas-deep py-2.5 text-sm font-bold text-ink-muted">
             <XCircle className="h-4 w-4" aria-hidden="true" />
             Pedido cancelado
           </div>

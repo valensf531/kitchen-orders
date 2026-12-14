@@ -70,11 +70,11 @@ function TableFormModal({
     suggestedNumber !== null && !existingNumbers.includes(suggestedNumber) && (numberValue.trim() === '' || duplicate);
 
   return (
-    <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-white rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
-        <div className="flex items-center justify-between p-4 border-b border-slate-100">
-          <h3 className="text-base font-bold text-slate-800">{title}</h3>
-          <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg" aria-label="Cerrar"><X className="w-5 h-5" /></button>
+    <div className="fixed inset-0 bg-overlay backdrop-blur-sm flex items-center justify-center z-50 p-4">
+      <div className="bg-surface rounded-xl w-full max-w-md overflow-hidden shadow-2xl">
+        <div className="flex items-center justify-between p-4 border-b border-line-soft">
+          <h3 className="text-base font-bold text-ink">{title}</h3>
+          <button onClick={onClose} className="p-1.5 text-ink-muted hover:text-ink-soft rounded-lg" aria-label="Cerrar"><X className="w-5 h-5" /></button>
         </div>
 
         <form
@@ -85,9 +85,9 @@ function TableFormModal({
         >
           <div className="p-4 space-y-4">
             <div>
-              <label htmlFor="table-number" className="block text-sm font-medium text-slate-600 mb-2">Número de Mesa</label>
+              <label htmlFor="table-number" className="block text-sm font-medium text-ink-soft mb-2">Número de Mesa</label>
               <div className="relative">
-                <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-ink-muted" />
                 <input
                   id="table-number"
                   type="number"
@@ -98,7 +98,7 @@ function TableFormModal({
                   className={`w-full pl-10 pr-4 py-2.5 border rounded-lg focus:outline-none focus:ring-2 ${
                     duplicate
                       ? 'border-rose-300 focus:ring-rose-200 focus:border-rose-400'
-                      : 'border-slate-200 focus:ring-teal-600/20 focus:border-teal-600'
+                      : 'border-line focus:ring-teal-600/20 focus:border-teal-600'
                   }`}
                   autoFocus
                 />
@@ -117,7 +117,7 @@ function TableFormModal({
             </div>
 
             <div>
-              <span className="block text-sm font-medium text-slate-600 mb-2">Forma</span>
+              <span className="block text-sm font-medium text-ink-soft mb-2">Forma</span>
               <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="Forma de la mesa">
                 {SHAPES.map((option) => {
                   const shapeConfig = SHAPE_CONFIG[option];
@@ -130,11 +130,11 @@ function TableFormModal({
                       aria-checked={selected}
                       onClick={() => onShapeChange(option)}
                       className={`flex flex-col items-center gap-1 p-3 rounded-lg border-2 transition-all duration-150 ${
-                        selected ? 'border-teal-500 bg-teal-50' : 'border-slate-200 hover:border-slate-300'
+                        selected ? 'border-teal-500 bg-teal-50' : 'border-line hover:border-line'
                       }`}
                     >
-                      <ShapeIcon shape={option} className="w-6 h-6 text-slate-600" />
-                      <span className="text-xs font-medium text-slate-600">{shapeConfig.label}</span>
+                      <ShapeIcon shape={option} className="w-6 h-6 text-ink-soft" />
+                      <span className="text-xs font-medium text-ink-soft">{shapeConfig.label}</span>
                     </button>
                   );
                 })}
@@ -142,14 +142,14 @@ function TableFormModal({
             </div>
 
             <div>
-              <label htmlFor="table-seats" className="block text-sm font-medium text-slate-600 mb-2">Capacidad (lugares)</label>
+              <label htmlFor="table-seats" className="block text-sm font-medium text-ink-soft mb-2">Capacidad (lugares)</label>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={() => onSeatsChange(Math.max(2, seats - 1))}
                   disabled={seats <= 2}
                   aria-label="Quitar un lugar"
-                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-line text-ink-soft hover:bg-canvas-deep disabled:opacity-40"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
@@ -167,15 +167,15 @@ function TableFormModal({
                   onClick={() => onSeatsChange(Math.min(12, seats + 1))}
                   disabled={seats >= 12}
                   aria-label="Agregar un lugar"
-                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  className="w-9 h-9 flex items-center justify-center rounded-lg border border-line text-ink-soft hover:bg-canvas-deep disabled:opacity-40"
                 >
                   <Plus className="w-4 h-4" />
                 </button>
-                <span className="w-8 text-center font-bold text-slate-700">{seats}</span>
+                <span className="w-8 text-center font-bold text-ink-soft">{seats}</span>
               </div>
             </div>
 
-            <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100">
+            <div className="flex items-center gap-3 p-3 bg-canvas-deep rounded-lg border border-line-soft">
               <div
                 aria-hidden="true"
                 className={`flex items-center justify-center bg-teal-500 text-white font-bold shrink-0 ${
@@ -185,10 +185,10 @@ function TableFormModal({
                 {invalid ? '–' : parsed}
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-700 truncate">
+                <p className="text-sm font-semibold text-ink-soft truncate">
                   {invalid ? 'Mesa sin número' : `Mesa ${parsed}`} · {SHAPE_CONFIG[shape].label}
                 </p>
-                <p className="text-xs text-slate-500 flex items-center gap-1">
+                <p className="text-xs text-ink-muted flex items-center gap-1">
                   <MapPin className="w-3 h-3" />
                   {zoneLabel} · {seats} lugares
                 </p>
@@ -203,8 +203,8 @@ function TableFormModal({
             )}
           </div>
 
-          <div className="flex gap-3 p-4 bg-slate-50">
-            <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg font-medium hover:bg-slate-100">Cancelar</button>
+          <div className="flex gap-3 p-4 bg-canvas-deep">
+            <button type="button" onClick={onClose} className="flex-1 py-2.5 bg-surface border border-line text-ink-soft rounded-lg font-medium hover:bg-canvas-deep">Cancelar</button>
             <button type="submit" disabled={!canSubmit} className="flex-1 py-2.5 bg-teal-600 text-white rounded-lg font-medium hover:bg-teal-700 disabled:opacity-50">
               {submitting ? 'Guardando...' : submitLabel}
             </button>
@@ -646,8 +646,8 @@ export function FloorPlan({
     return (
       <div className="flex items-center justify-center h-[600px]">
         <div className="text-center">
-          <Loader2 className="w-8 h-8 text-slate-400 animate-spin mx-auto mb-3" />
-          <p className="text-slate-500">Cargando mesas...</p>
+          <Loader2 className="w-8 h-8 text-ink-muted animate-spin mx-auto mb-3" />
+          <p className="text-ink-muted">Cargando mesas...</p>
         </div>
       </div>
     );
@@ -655,10 +655,10 @@ export function FloorPlan({
 
   return (
     <div className="h-full flex flex-col">
-      <div className="border-b border-slate-200 bg-white p-4">
+      <div className="border-b border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-800">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
               <MapPin className="h-5 w-5 text-teal-600" aria-hidden="true" />
               {displayName}
             </h2>
@@ -715,7 +715,7 @@ export function FloorPlan({
               setError(null);
               void fetchTables();
             }}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-rose-100"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-200 bg-surface px-2.5 py-1 text-xs font-semibold transition-colors hover:bg-rose-100"
           >
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
             Reintentar
@@ -725,14 +725,14 @@ export function FloorPlan({
 
       <div className="flex-1 overflow-auto p-4">
         {tables.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center text-slate-400">
-            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-slate-100">
-              <Users className="h-8 w-8 text-slate-300" aria-hidden="true" />
+          <div className="flex h-full flex-col items-center justify-center text-ink-muted">
+            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-canvas-deep">
+              <Users className="h-8 w-8 text-ink-muted" aria-hidden="true" />
             </div>
-            <p className="text-base font-medium text-slate-600">
+            <p className="text-base font-medium text-ink-soft">
               No hay mesas en esta zona
             </p>
-            <p className="mt-1 max-w-xs text-center text-sm text-slate-400">
+            <p className="mt-1 max-w-xs text-center text-sm text-ink-muted">
               {isAdmin
                 ? 'Creá la primera mesa con el botón Nueva Mesa.'
                 : 'Pedile al administrador que configure las mesas.'}
@@ -767,17 +767,17 @@ export function FloorPlan({
               return (
                 <div
                   key={table.id}
-                  className={`overflow-hidden rounded-xl border bg-white transition-colors ${
+                  className={`overflow-hidden rounded-xl border bg-surface transition-colors ${
                     account
                       ? 'border-amber-200'
-                      : 'border-slate-200 hover:border-slate-300'
+                      : 'border-line hover:border-line'
                   }`}
                 >
                   <div className={`${config.bgColor} p-4`}>
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         <div
-                          className={`flex h-11 w-11 items-center justify-center bg-white/20 ${
+                          className={`flex h-11 w-11 items-center justify-center bg-surface/20 ${
                             table.shape === 'circle' ? 'rounded-full' : 'rounded-lg'
                           }`}
                         >
@@ -796,7 +796,7 @@ export function FloorPlan({
                           onClick={() => openQrModal(table)}
                           title="Ver QR de la mesa"
                           aria-label={`Ver QR de la mesa ${table.number}`}
-                          className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white"
+                          className="rounded-lg p-2 text-white/80 hover:bg-surface/20 hover:text-white"
                         >
                           <QrCode className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -808,7 +808,7 @@ export function FloorPlan({
                               title="Editar mesa"
                               aria-label={`Editar mesa ${table.number}`}
                               disabled={busy}
-                              className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white disabled:opacity-50"
+                              className="rounded-lg p-2 text-white/80 hover:bg-surface/20 hover:text-white disabled:opacity-50"
                             >
                               <Edit3 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -818,7 +818,7 @@ export function FloorPlan({
                               title="Eliminar mesa"
                               aria-label={`Eliminar mesa ${table.number}`}
                               disabled={busy}
-                              className="rounded-lg p-2 text-white/80 hover:bg-white/20 hover:text-white disabled:opacity-50"
+                              className="rounded-lg p-2 text-white/80 hover:bg-surface/20 hover:text-white disabled:opacity-50"
                             >
                               <Trash2 className="h-4 w-4" aria-hidden="true" />
                             </button>
@@ -829,7 +829,7 @@ export function FloorPlan({
                   </div>
 
                   <div className="p-4">
-                    <div className="mb-3 flex items-center gap-4 text-sm text-slate-600">
+                    <div className="mb-3 flex items-center gap-4 text-sm text-ink-soft">
                       <div className="flex items-center gap-1">
                         <Users className="h-4 w-4" aria-hidden="true" />
                         <span>{table.seats} lugares</span>
@@ -863,7 +863,7 @@ export function FloorPlan({
                       </div>
                     ) : (
                       table.status !== 'available' && (
-                        <p className="mb-3 text-[11px] text-slate-400">
+                        <p className="mb-3 text-[11px] text-ink-muted">
                           Sin cuenta abierta.
                         </p>
                       )
@@ -874,7 +874,7 @@ export function FloorPlan({
                         type="button"
                         onClick={() => onStartOrder?.(zone, table.number)}
                         disabled={!onStartOrder || busy}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white transition-all duration-150 hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-slate-300"
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-teal-600 px-3 py-2 text-sm font-medium text-white transition-all duration-150 hover:bg-teal-700 disabled:cursor-not-allowed disabled:bg-line"
                       >
                         <PlusCircle className="h-4 w-4" aria-hidden="true" />
                         {account ? 'Agregar pedido' : 'Tomar pedido'}
@@ -885,7 +885,7 @@ export function FloorPlan({
                           onClick={onOpenCashier}
                           title="Ir a Caja para cobrar"
                           aria-label={`Ir a Caja para cobrar la mesa ${table.number}`}
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:bg-canvas-deep"
                         >
                           <Banknote className="h-4 w-4" aria-hidden="true" />
                           <span className="hidden sm:inline">Caja</span>
@@ -898,7 +898,7 @@ export function FloorPlan({
                           disabled={busy}
                           aria-label={`Liberar mesa ${table.number}`}
                           title="Liberar mesa"
-                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-50"
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-line bg-surface px-3 py-2 text-sm font-medium text-ink-soft transition-colors hover:bg-canvas-deep disabled:opacity-50"
                         >
                           {busy ? (
                             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -985,14 +985,14 @@ export function FloorPlan({
       )}
 
       {qrTable && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-xl shadow-2xl w-full max-w-sm overflow-hidden max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between p-4 border-b border-slate-100 sticky top-0 bg-white">
+        <div className="fixed inset-0 bg-overlay backdrop-blur-sm flex items-center justify-center z-50 p-4">
+          <div className="bg-surface rounded-xl shadow-2xl w-full max-w-sm overflow-hidden max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between p-4 border-b border-line-soft sticky top-0 bg-surface">
               <div>
-                <p className="font-bold text-slate-800">{displayName} · Mesa {qrTable.number}</p>
-                <p className="text-xs text-slate-500">Tarjeta lista para plastificar</p>
+                <p className="font-bold text-ink">{displayName} · Mesa {qrTable.number}</p>
+                <p className="text-xs text-ink-muted">Tarjeta lista para plastificar</p>
               </div>
-              <button onClick={() => setQrTable(null)} className="p-2 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg">
+              <button onClick={() => setQrTable(null)} className="p-2 text-ink-muted hover:text-ink-soft hover:bg-canvas-deep rounded-lg">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1006,16 +1006,16 @@ export function FloorPlan({
                   tableNumber={qrTable.number}
                 />
               ) : (
-                <Loader2 className="w-10 h-10 animate-spin text-slate-300" />
+                <Loader2 className="w-10 h-10 animate-spin text-ink-muted" />
               )}
-              <p className="text-xs text-slate-400 text-center break-all">{tableMenuUrl(qrTable)}</p>
+              <p className="text-xs text-ink-muted text-center break-all">{tableMenuUrl(qrTable)}</p>
               <div className="flex gap-2 w-full mt-1">
                 <button
                   type="button"
                   onClick={() =>
                     window.open(tableMenuUrl(qrTable), '_blank', 'noopener,noreferrer')
                   }
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-100"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-surface border border-line text-ink-soft rounded-lg text-sm font-medium hover:bg-canvas-deep"
                 >
                   <ExternalLink className="w-4 h-4" />
                   Abrir
@@ -1024,7 +1024,7 @@ export function FloorPlan({
                   type="button"
                   onClick={downloadQrCard}
                   disabled={!qrDataUrl}
-                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-white border border-slate-200 text-slate-600 rounded-lg text-sm font-medium hover:bg-slate-100 disabled:opacity-50"
+                  className="flex-1 flex items-center justify-center gap-1.5 py-2.5 bg-surface border border-line text-ink-soft rounded-lg text-sm font-medium hover:bg-canvas-deep disabled:opacity-50"
                 >
                   <Download className="w-4 h-4" />
                   PNG

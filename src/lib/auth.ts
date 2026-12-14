@@ -43,6 +43,23 @@ export function getAuth(): AuthInstance {
       },
     },
     plugins: [nextCookies()],
+    /* Rate limit compartido entre réplicas (tabla "rateLimit" del esquema).
+       En desarrollo better-auth lo mantiene desactivado salvo enabled=true;
+       en producción frena fuerza bruta contra /sign-in. */
+    rateLimit: {
+      enabled: true,
+      window: 60,
+      max: 120,
+      storage: 'database',
+    },
+    advanced: {
+      /* Cookies Secure cuando el dominio real es HTTPS; en desarrollo o en
+         el E2E local por HTTP no se fuerzan para no romper el login. */
+      useSecureCookies: (baseUrl ?? '').startsWith('https://'),
+      ipAddress: {
+        ipAddressHeaders: ['x-forwarded-for', 'x-real-ip'],
+      },
+    },
     /* Orígenes extra por env (uno por cliente en Dokploy, separados por coma).
        better-auth ya confía en el origen de baseURL. En desarrollo Next puede
        arrancar en otro puerto (3000 ocupado) o abrirse como 127.0.0.1, y

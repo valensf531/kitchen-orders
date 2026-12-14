@@ -14,6 +14,7 @@ export interface StatsExportInput {
     canceled: number;
     revenue: number;
     collected: number;
+    refunds?: number;
     pending: number;
     averageTicket: number;
     discounts: number;
@@ -55,8 +56,8 @@ function sheetFrom(headers: string[], rows: (string | number | null)[][]): Sheet
 
 /* Aplica formato moneda a las columnas indicadas (índices 0-based). */
 function applyMoneyFormat(
-  XLSX: typeof import('xlsx'),
-  ws: import('xlsx').WorkSheet,
+  XLSX: typeof import('@e965/xlsx'),
+  ws: import('@e965/xlsx').WorkSheet,
   moneyCols: number[],
   rowCount: number,
 ): void {
@@ -71,8 +72,10 @@ function applyMoneyFormat(
   ws['!cols'] = range.e.c >= 0 ? Array.from({ length: range.e.c + 1 }, () => ({ wch: 18 })) : [];
 }
 
-export async function downloadStatsXlsx(input: StatsExportInput, filename: string): Promise<void> {
-  const XLSX = await import('xlsx');
+export async function buildStatsWorkbook(
+  input: StatsExportInput,
+): Promise<import('@e965/xlsx').WorkBook> {
+  const XLSX = await import('@e965/xlsx');
   const wb = XLSX.utils.book_new();
 
   const add = (name: string, sheet: Sheet, moneyCols: number[]) => {
@@ -93,6 +96,7 @@ export async function downloadStatsXlsx(input: StatsExportInput, filename: strin
         ['Cancelaciones', input.summary.canceled],
         ['Ventas', money(input.summary.revenue)],
         ['Cobrado', money(input.summary.collected)],
+        ['Devoluciones', money(input.summary.refunds ?? 0)],
         ['Descuentos', money(input.summary.discounts)],
         ['Propinas', money(input.summary.tips)],
         ['Pendiente de cobro', money(input.summary.pending)],
@@ -224,5 +228,11 @@ export async function downloadStatsXlsx(input: StatsExportInput, filename: strin
     [3],
   );
 
+  return wb;
+}
+
+export async function downloadStatsXlsx(input: StatsExportInput, filename: string): Promise<void> {
+  const XLSX = await import('@e965/xlsx');
+  const wb = await buildStatsWorkbook(input);
   XLSX.writeFile(wb, filename);
 }

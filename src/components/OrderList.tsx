@@ -265,7 +265,7 @@ export function OrderList({
                   onClick={() => changeTab(tab.id)}
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong focus-visible:ring-offset-2 ${
                     selected
-                      ? 'border-ink bg-ink text-white shadow-sm'
+                      ? 'kitchen-tab-active shadow-sm'
                       : 'border-line bg-surface text-ink-soft hover:border-ink/20 hover:bg-canvas-deep'
                   }`}
                 >
@@ -275,7 +275,7 @@ export function OrderList({
                     <span
                       className={`min-w-5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
                         selected
-                          ? 'bg-white/15 text-white'
+                          ? 'kitchen-tab-active-count'
                           : 'bg-canvas-deep text-ink-soft'
                       }`}
                     >
@@ -315,7 +315,7 @@ export function OrderList({
               <button
                 type="button"
                 onClick={() => setUrgentOnly((current) => !current)}
-                className="shrink-0 rounded-full border border-ink/15 bg-white/60 px-2.5 py-1 font-bold transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current focus-visible:ring-offset-1"
+                className="shrink-0 rounded-full border border-ink/15 bg-surface/60 px-2.5 py-1 font-bold transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current focus-visible:ring-offset-1"
               >
                 {urgentOnly ? 'Ver todos' : 'Ver demorados'}
               </button>

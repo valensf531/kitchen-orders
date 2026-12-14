@@ -9,23 +9,35 @@ import { TableManagement } from './TableManagement';
 import { DiningRoom } from './DiningRoom';
 import { SettingsPage, type ConfigTab } from './SettingsPage';
 import { SetupAssistant, type SetupTarget } from './SetupAssistant';
+import { PreferencesDialog } from './PreferencesDialog';
+import { usePreferences } from './PreferencesProvider';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { Bell, BellOff, Volume2, VolumeX, X, AlertCircle } from 'lucide-react';
 import { CashierDashboard } from './CashierDashboard';
 import { StatsDashboard } from './StatsDashboard';
-import { useNewOrderSound, playBeep } from '@/hooks/use-new-order-sound';
+import { ReservationsPanel } from './ReservationsPanel';
+import { useNewOrderSound, playSound } from '@/hooks/use-new-order-sound';
 import { useOnlineStatus } from '@/hooks/use-online-status';
 import { useAccess } from '@/hooks/use-access';
+import { useReservationsEnabled } from '@/hooks/use-reservations-enabled';
 import { useWakeLock } from '@/hooks/use-wake-lock';
 import { getOrderDisplayNumber } from '@/lib/order-number';
 import { getKitchenCounts } from '@/lib/kitchen';
 import { useInstanceBranding } from '@/hooks/use-instance-branding';
 
-export function KitchenDisplay() {
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [zones, setZones] = useState<Zone[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [hydrated, setHydrated] = useState(false);
+export function KitchenDisplay({
+  initialOrders,
+  initialZones,
+}: {
+  /* Carga inicial resuelta por el Server Component de la página. */
+  initialOrders?: Order[];
+  initialZones?: Zone[];
+} = {}) {
+  const hasInitialData = initialOrders !== undefined && initialZones !== undefined;
+  const [orders, setOrders] = useState<Order[]>(initialOrders ?? []);
+  const [zones, setZones] = useState<Zone[]>(initialZones ?? []);
+  const [loading, setLoading] = useState(!hasInitialData);
+  const [hydrated, setHydrated] = useState(hasInitialData);
   const [refreshing, setRefreshing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [activeSection, setActiveSection] = useState<SidebarSection>('kitchen');
@@ -36,8 +48,8 @@ export function KitchenDisplay() {
     zone: string;
     tableNumber: number;
   } | null>(null);
-  const [soundEnabled, setSoundEnabled] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
+  const [preferencesOpen, setPreferencesOpen] = useState(false);
   const [liveConnected, setLiveConnected] = useState(false);
   const [readyNotice, setReadyNotice] = useState<Order | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -46,7 +58,11 @@ export function KitchenDisplay() {
   const ordersInFlightRef = useRef(false);
 
   const online = useOnlineStatus();
+  const { preferences, updatePreferences } = usePreferences();
+  const soundEnabled = preferences.soundEnabled;
+  const soundTone = preferences.soundTone;
   const { isAdmin, isKitchen, loaded: accessLoaded } = useAccess();
+  const reservationsModule = useReservationsEnabled();
   const branding = useInstanceBranding();
   const brandName = branding.name || 'Restaurante';
   const brandInitial = brandName.charAt(0).toUpperCase();
@@ -54,11 +70,10 @@ export function KitchenDisplay() {
     () => orders.map((order) => order.id).join(','),
     [orders],
   );
-  useNewOrderSound(ordersKey, soundEnabled);
+  useNewOrderSound(ordersKey, soundEnabled, soundTone);
   useWakeLock();
 
   useEffect(() => {
-    setSoundEnabled(window.localStorage.getItem('kitchen-sound') === '1');
     setNotificationsEnabled(
       'Notification' in window && Notification.permission === 'granted',
     );
@@ -66,11 +81,16 @@ export function KitchenDisplay() {
 
   const toggleSound = () => {
     const next = !soundEnabled;
-    setSoundEnabled(next);
-    window.localStorage.setItem('kitchen-sound', next ? '1' : '0');
+    void updatePreferences({ soundEnabled: next }).then((result) => {
+      if (!result.ok) {
+        setActionError(
+          result.error ?? 'No se pudo guardar la preferencia de sonido.',
+        );
+      }
+    });
     /* Un beep de prueba confirma que el audio funciona y desbloquea el
        contexto en el gesto del usuario. */
-    if (next) playBeep();
+    if (next) playSound(soundTone);
   };
 
   const fetchOrders = useCallback(async (showIndicator = false) => {
@@ -205,7 +225,7 @@ export function KitchenDisplay() {
 
     const latest = newReady[0];
     setReadyNotice(latest);
-    playBeep();
+    if (soundEnabled) playSound(soundTone);
     if ('Notification' in window && Notification.permission === 'granted') {
       new Notification('Pedido listo para entregar', {
         body: `Pedido #${getOrderDisplayNumber(latest)} · ${
@@ -217,7 +237,7 @@ export function KitchenDisplay() {
     }
     if (readyTimerRef.current) clearTimeout(readyTimerRef.current);
     readyTimerRef.current = setTimeout(() => setReadyNotice(null), 12000);
-  }, [orders, hydrated, accessLoaded, isKitchen]);
+  }, [orders, hydrated, accessLoaded, isKitchen, soundEnabled, soundTone]);
 
   useEffect(
     () => () => {
@@ -371,7 +391,7 @@ export function KitchenDisplay() {
             <img
               src={branding.logoUrl}
               alt={brandName}
-              className="mx-auto mb-4 h-16 w-16 rounded-xl border border-slate-200 bg-white object-contain"
+              className="mx-auto mb-4 h-16 w-16 rounded-xl border border-line bg-surface object-contain"
             />
           ) : (
             <span className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-teal-50 text-2xl font-black text-teal-700">
@@ -398,6 +418,8 @@ export function KitchenDisplay() {
         processingCount={processingCount}
         finishedCount={finishedCount}
         canceledCount={canceledCount}
+        onOpenPreferences={() => setPreferencesOpen(true)}
+        zones={zones}
       />
 
       {!online && (
@@ -523,20 +545,20 @@ export function KitchenDisplay() {
           )}
           {activeSection === 'settings' ? (
             !accessLoaded ? (
-              <div className="p-6 text-center text-slate-400">Cargando...</div>
+              <div className="p-6 text-center text-ink-muted">Cargando...</div>
             ) : isAdmin ? (
               <SettingsPage initialTab={settingsTab} />
             ) : (
               <div className="p-6 max-w-md mx-auto">
-                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-                  <p className="font-bold text-slate-800">Sin acceso</p>
-                  <p className="text-sm text-slate-500 mt-1">
+                <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                  <p className="font-bold text-ink">Sin acceso</p>
+                  <p className="text-sm text-ink-muted mt-1">
                     La configuración está reservada a administradores.
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveSection('kitchen')}
-                    className="mt-4 px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-medium"
+                    className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
                   >
                     Ir a Cocina
                   </button>
@@ -545,20 +567,20 @@ export function KitchenDisplay() {
             )
           ) : activeSection === 'stats' ? (
             !accessLoaded ? (
-              <div className="p-6 text-center text-slate-400">Cargando...</div>
+              <div className="p-6 text-center text-ink-muted">Cargando...</div>
             ) : isAdmin ? (
               <StatsDashboard />
             ) : (
               <div className="p-6 max-w-md mx-auto">
-                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-                  <p className="font-bold text-slate-800">Sin acceso</p>
-                  <p className="text-sm text-slate-500 mt-1">
+                <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                  <p className="font-bold text-ink">Sin acceso</p>
+                  <p className="text-sm text-ink-muted mt-1">
                     Las estadísticas están reservadas a administradores.
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveSection('kitchen')}
-                    className="mt-4 px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-medium"
+                    className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
                   >
                     Ir a Cocina
                   </button>
@@ -583,18 +605,18 @@ export function KitchenDisplay() {
             />
           ) : activeSection === 'cashier' ? (
             !accessLoaded ? (
-              <div className="p-6 text-center text-slate-400">Cargando...</div>
+              <div className="p-6 text-center text-ink-muted">Cargando...</div>
             ) : isKitchen ? (
               <div className="p-6 max-w-md mx-auto">
-                <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-                  <p className="font-bold text-slate-800">Sin acceso</p>
-                  <p className="text-sm text-slate-500 mt-1">
+                <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                  <p className="font-bold text-ink">Sin acceso</p>
+                  <p className="text-sm text-ink-muted mt-1">
                     La caja es para vendedores y administradores.
                   </p>
                   <button
                     type="button"
                     onClick={() => setActiveSection('kitchen')}
-                    className="mt-4 px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-medium"
+                    className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
                   >
                     Ir a Cocina
                   </button>
@@ -610,19 +632,57 @@ export function KitchenDisplay() {
               }}
             />
             )
+          ) : activeSection === 'reservations' ? (
+            !accessLoaded || !reservationsModule.loaded ? (
+              <div className="p-6 text-center text-ink-muted">Cargando...</div>
+            ) : isKitchen ? (
+              <div className="p-6 max-w-md mx-auto">
+                <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                  <p className="font-bold text-ink">Sin acceso</p>
+                  <p className="text-sm text-ink-muted mt-1">
+                    Las reservas son para vendedores y administradores.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('kitchen')}
+                    className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
+                  >
+                    Ir a Cocina
+                  </button>
+                </div>
+              </div>
+            ) : !reservationsModule.enabled ? (
+              <div className="p-6 max-w-md mx-auto">
+                <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                  <p className="font-bold text-ink">Módulo desactivado</p>
+                  <p className="text-sm text-ink-muted mt-1">
+                    Un administrador puede activarlo desde Configuración → Reservas.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSection('kitchen')}
+                    className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
+                  >
+                    Ir a Cocina
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <ReservationsPanel />
+            )
           ) : !accessLoaded ? (
-            <div className="p-6 text-center text-slate-400">Cargando...</div>
+            <div className="p-6 text-center text-ink-muted">Cargando...</div>
           ) : isKitchen ? (
             <div className="p-6 max-w-md mx-auto">
-              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center">
-                <p className="font-bold text-slate-800">Sin acceso</p>
-                <p className="text-sm text-slate-500 mt-1">
+              <div className="bg-surface rounded-xl border border-line p-8 text-center">
+                <p className="font-bold text-ink">Sin acceso</p>
+                <p className="text-sm text-ink-muted mt-1">
                   El salón es para vendedores y administradores.
                 </p>
                 <button
                   type="button"
                   onClick={() => setActiveSection('kitchen')}
-                  className="mt-4 px-4 py-2 bg-slate-800 text-white rounded-lg text-sm font-medium"
+                  className="mt-4 px-4 py-2 bg-action text-white rounded-lg text-sm font-medium"
                 >
                   Ir a Cocina
                 </button>
@@ -658,6 +718,10 @@ export function KitchenDisplay() {
       </main>
 
       {hydrated && <NotificationManager orders={orders} />}
+      <PreferencesDialog
+        open={preferencesOpen}
+        onClose={() => setPreferencesOpen(false)}
+      />
     </div>
   );
 }

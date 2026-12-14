@@ -97,7 +97,7 @@ export default function SignInPage() {
           </div>
 
           <div className="signin-rise mt-12 max-w-xl lg:mt-16">
-            <p className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white/70">
+            <p className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-surface/5 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] text-white/70">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-positive opacity-60 motion-reduce:animate-none" />
                 <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-positive" />
@@ -158,7 +158,7 @@ export default function SignInPage() {
           {ROLES.map(({ icon: Icon, label }) => (
             <span
               key={label}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] font-semibold text-white/70"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-surface/5 px-3 py-1.5 text-[11px] font-semibold text-white/70"
             >
               <Icon className="h-3.5 w-3.5 text-brand" aria-hidden="true" /> {label}
             </span>
@@ -192,7 +192,7 @@ export default function SignInPage() {
           </div>
 
           <div
-            className="signin-rise mt-8 rounded-[1.75rem] border border-line bg-white/95 p-5 shadow-lift backdrop-blur sm:p-7"
+            className="signin-rise mt-8 rounded-[1.75rem] border border-line bg-surface/95 p-5 shadow-lift backdrop-blur sm:p-7"
             style={{ animationDelay: '90ms' }}
           >
             <form onSubmit={handleSubmit} className="space-y-5" noValidate>
@@ -302,7 +302,7 @@ export default function SignInPage() {
 
             <Link
               href="/menu"
-              className="group mt-3 flex items-center justify-between rounded-field border border-line bg-white px-4 py-3 text-sm font-semibold text-ink-soft transition-colors hover:border-brand/50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong focus-visible:ring-offset-2"
+              className="group mt-3 flex items-center justify-between rounded-field border border-line bg-surface px-4 py-3 text-sm font-semibold text-ink-soft transition-colors hover:border-brand/50 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-strong focus-visible:ring-offset-2"
             >
               <span className="inline-flex items-center gap-2">
                 <QrCode className="h-4 w-4 text-brand-strong" aria-hidden="true" /> Soy cliente

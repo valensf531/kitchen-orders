@@ -6,6 +6,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { sslFor } from './db-ssl.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -33,14 +34,6 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
   console.error('Falta DATABASE_URL. Definila en el entorno o en .env.local.');
   process.exit(1);
-}
-
-function sslFor(url) {
-  if (/[?&]sslmode=(disable|allow|prefer)\b/i.test(url)) return undefined;
-  if (/[?&]sslmode=(require|verify-ca|verify-full)\b/i.test(url) || url.includes('neon.tech')) {
-    return { rejectUnauthorized: false };
-  }
-  return undefined;
 }
 
 const schemaPath = resolve(root, 'src/lib/schema.sql');

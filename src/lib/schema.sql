@@ -375,6 +375,17 @@ CREATE INDEX IF NOT EXISTS idx_order_payments_user_created
 CREATE INDEX IF NOT EXISTS idx_order_payments_order
   ON order_payments(order_id);
 
+-- Anulación/reembolso de un cobro: queda el pago original con su motivo y
+-- actor, y la devolución se imputa a la caja donde se emitió (refund_session_id).
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP WITH TIME ZONE;
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS refunded_by TEXT;
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS refunded_by_name TEXT;
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS refund_reason TEXT;
+ALTER TABLE order_payments ADD COLUMN IF NOT EXISTS refund_session_id VARCHAR(50);
+
+CREATE INDEX IF NOT EXISTS idx_order_payments_user_refunded
+  ON order_payments(user_id, refunded_at);
+
 -- Detalle por ítem cuando el cobro se hace seleccionando platos.
 CREATE TABLE IF NOT EXISTS order_payment_items (
   payment_id VARCHAR(80) NOT NULL,
@@ -450,6 +461,7 @@ CREATE TABLE IF NOT EXISTS restaurant_settings (
   timezone TEXT NOT NULL DEFAULT 'America/Argentina/Buenos_Aires',
   currency_code TEXT NOT NULL DEFAULT 'ARS',
   currency_symbol TEXT NOT NULL DEFAULT '$',
+  reservations_enabled BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
 );
@@ -476,3 +488,70 @@ ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS custom_theme_text TEXT 
 ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS timezone TEXT NOT NULL DEFAULT 'America/Argentina/Buenos_Aires';
 ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS currency_code TEXT NOT NULL DEFAULT 'ARS';
 ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS currency_symbol TEXT NOT NULL DEFAULT '$';
+
+-- Módulo de reservas activable por restaurante (se gestiona en Configuración).
+ALTER TABLE restaurant_settings ADD COLUMN IF NOT EXISTS reservations_enabled BOOLEAN NOT NULL DEFAULT TRUE;
+
+-- Preferencias personales de cada trabajador (sonido, tema e idioma).
+-- Van por user_id (la persona), no por restaurant_settings (el local).
+CREATE TABLE IF NOT EXISTS user_preferences (
+  user_id TEXT PRIMARY KEY REFERENCES "user"(id) ON DELETE CASCADE,
+  sound_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  sound_tone TEXT NOT NULL DEFAULT 'classic',
+  theme TEXT NOT NULL DEFAULT 'system',
+  language TEXT NOT NULL DEFAULT 'es',
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+
+-- Bases creadas antes de sumar el selector de timbres.
+ALTER TABLE user_preferences ADD COLUMN IF NOT EXISTS sound_tone TEXT NOT NULL DEFAULT 'classic';
+
+-- Reservas de mesas. Las crea el personal (admin y vendedores) y la cocina no
+-- tiene acceso. Se guardan número y zona de la mesa como foto histórica.
+CREATE TABLE IF NOT EXISTS reservations (
+  id VARCHAR(80) PRIMARY KEY,
+  user_id VARCHAR(255) NOT NULL,
+  customer_name VARCHAR(100) NOT NULL,
+  customer_phone VARCHAR(30),
+  party_size INTEGER NOT NULL DEFAULT 1,
+  reservation_date DATE NOT NULL,
+  reservation_time TIME NOT NULL,
+  duration_minutes INTEGER NOT NULL DEFAULT 90,
+  table_id VARCHAR(50) NOT NULL,
+  table_number INTEGER NOT NULL,
+  zone VARCHAR(100) NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'confirmed',
+  notes TEXT,
+  created_by TEXT,
+  created_by_name TEXT,
+  updated_by TEXT,
+  updated_by_name TEXT,
+  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+  CONSTRAINT reservations_status_check CHECK (status IN ('confirmed', 'seated', 'no_show', 'canceled')),
+  CONSTRAINT reservations_party_size_check CHECK (party_size > 0),
+  CONSTRAINT reservations_duration_check CHECK (duration_minutes > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reservations_user_date
+  ON reservations(user_id, reservation_date);
+CREATE INDEX IF NOT EXISTS idx_reservations_user_table_date
+  ON reservations(user_id, table_id, reservation_date);
+
+-- Rate limit de Better Auth (rateLimit.storage = 'database' en auth.ts).
+CREATE TABLE IF NOT EXISTS "rateLimit" (
+  id TEXT PRIMARY KEY,
+  key TEXT NOT NULL UNIQUE,
+  count INTEGER NOT NULL,
+  "lastRequest" BIGINT NOT NULL
+);
+
+-- Rate limit propio (pedidos públicos) compartido entre réplicas.
+CREATE TABLE IF NOT EXISTS rate_limits (
+  key TEXT PRIMARY KEY,
+  count INTEGER NOT NULL,
+  reset_at TIMESTAMP WITH TIME ZONE NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limits_reset_at ON rate_limits(reset_at);
+

@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { tableStore } from '@/lib/table-store';
-import { ZoneType, CreateTableInput } from '@/types/table';
+import { ZoneType } from '@/types/table';
 import { requireAccess, requireAdmin } from '@/lib/access';
 import { revalidatePublicMenu } from '@/lib/menu-cache';
 import { signTableToken } from '@/lib/table-token';
+import { logError } from '@/lib/log';
+import { parseTableCreateInput } from '@/lib/validation';
 
 function isDuplicateTableNumber(error: unknown): boolean {
   return (
@@ -55,11 +57,8 @@ export async function GET(request: NextRequest) {
       },
     );
   } catch (error) {
-    console.error('Failed to fetch tables:', error);
-    return NextResponse.json(
-      { error: 'Failed to fetch tables' },
-      { status: 500 }
-    );
+    logError('tables.GET', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
 
@@ -71,40 +70,32 @@ export async function POST(request: NextRequest) {
     }
     const userId = admin.restaurantId;
 
-    const body = await request.json();
-    const { number, zone, shape, seats, position } = body;
-    
-    if (!number || !zone) {
-      return NextResponse.json(
-        { error: 'Number and zone are required' },
-        { status: 400 }
-      );
+    const body = await request.json().catch(() => null);
+    const parsed = parseTableCreateInput(body);
+    if (!parsed.ok) {
+      return NextResponse.json({ error: parsed.error }, { status: 400 });
     }
-    
-    const input: CreateTableInput = {
-      number,
-      zone: zone as ZoneType,
-      shape,
-      seats,
-      position,
-    };
-    
-    const table = await tableStore.create(userId, input);
+    const input = parsed.value;
+    if (!input.zone) {
+      return NextResponse.json({ error: 'La zona es obligatoria' }, { status: 400 });
+    }
+
+    const table = await tableStore.create(userId, {
+      ...input,
+      zone: input.zone as ZoneType,
+    });
 
     revalidatePublicMenu(userId);
 
     return NextResponse.json({ table }, { status: 201 });
   } catch (error) {
-    console.error('Failed to create table:', error);
+    logError('tables.POST', error);
     if (isDuplicateTableNumber(error)) {
       return NextResponse.json(
         { error: 'Ya existe una mesa con ese número en el local' },
         { status: 409 }
       );
     }
-    return NextResponse.json(
-      { error: 'Failed to create table' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
